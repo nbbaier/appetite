@@ -22,7 +22,7 @@ import {
   CardTitle,
 } from "../components/ui/card";
 import { useAuth } from "../contexts/AuthContext";
-import { useRecipe } from "../contexts/RecipeContext";
+import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
 import type { RecipeMatchResult } from "../lib/database";
 import {
   clearCache,
@@ -35,8 +35,16 @@ import {
 } from "../lib/database";
 import type { Ingredient, Recipe, ShoppingList } from "../types";
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
 export function Recipes() {
+  return (
+    <RecipeProvider>
+      <RecipeContent />
+    </RecipeProvider>
+  );
+}
+
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
+function RecipeContent() {
   const { user } = useAuth();
   const {
     recipes,
