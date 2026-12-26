@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { useAuth } from "../../contexts/AuthContext";
 import {
   ChatProvider,
@@ -38,6 +37,8 @@ import type {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
+
+import { MessageContent, WELCOME_MESSAGE_ID } from "./MessageContent";
 
 export interface Message {
   content: string;
@@ -222,7 +223,7 @@ function AIChat() {
       loadConversations();
       // Add welcome message
       const welcomeMessage: Message = {
-        id: "welcome",
+        id: WELCOME_MESSAGE_ID,
         type: "ai",
         content: `Hello! I'm your AI cooking assistant. I can help you discover recipes based on your pantry, suggest meals, and answer cooking questions. What would you like to cook today?`,
         timestamp: new Date(),
@@ -671,15 +672,7 @@ function AIChat() {
                       : "border border-gray-200 bg-white text-gray-900"
                   }`}
                 >
-                  {message.type === "ai" ? (
-                    <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                      <ReactMarkdown>{message.content}</ReactMarkdown>
-                    </div>
-                  ) : (
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed">
-                      {message.content}
-                    </p>
-                  )}
+                  <MessageContent message={message} />
 
                   {/* Recipe Cards */}
                   {message.recipes && message.recipes.length > 0 && (
