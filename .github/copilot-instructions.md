@@ -7,8 +7,8 @@ Always follow these instructions first and fallback to additional search and con
 ### System Requirements
 
 ### Prerequisites
-- **Node.js**: Version 20+ required (tested with 20.19.4)
-- **npm**: Version 10+ (tested with 10.8.2)
+- **Node.js**: Use Node 20.19+ on the CI major, or a version supported by Vite+ in CONTRIBUTING.md
+- **Bun**: Version 1.5.0 for installs, as pinned in package.json. npm can also run scripts.
 - **Operating System**: Linux, macOS, or Windows with WSL
 - **Memory**: 2GB+ available for development
 - **Docker**: Required only for local Supabase development (optional)
@@ -24,7 +24,7 @@ Always follow these instructions first and fallback to additional search and con
   git clone <repository>
   cd appetite
   cp .env.example .env
-  npm install    # 20 seconds, NEVER CANCEL
+  bun install --frozen-lockfile    # 20 seconds, NEVER CANCEL
   npm run build  # 5 seconds, NEVER CANCEL
   npm run dev    # 200ms startup, NEVER CANCEL
   ```
@@ -184,7 +184,7 @@ After making changes, ALWAYS test these core user scenarios:
 
 #### Basic Application Flow (No Supabase Required)
 1. Clone repository and setup: `git clone <repo> && cd <repo> && cp .env.example .env`
-2. Install and build: `npm install && npm run build` -- takes 25 seconds total
+2. Install and build: `bun install --frozen-lockfile && npm run build` -- takes 25 seconds total
 3. Start dev server: `npm run dev` -- starts in 200ms  
 4. Navigate to http://localhost:5173/ -- verify landing page loads correctly
 5. Click "Get Started" → verify navigation to signup page with form fields
@@ -324,13 +324,13 @@ Key tables and relationships (see `supabase/migrations/`):
 - If build fails, check TypeScript errors first with `npm run build`
 - Ensure all imports are correctly typed and exported
 - Run `npm run check:fix` to resolve linting/formatting issues automatically
-- Clear build cache: `rm -rf dist node_modules && npm install && npm run build`
+- Clear build cache: `rm -rf dist node_modules && bun install --frozen-lockfile && npm run build`
 
 ### Development Server Issues  
 - If dev server won't start, check port 5173 availability
 - Kill existing processes: `pkill -f "vite"`
 - Clear Vite cache: `rm -rf node_modules/.vite`
-- If dependency issues: `rm -rf node_modules package-lock.json && npm install`
+- If dependency issues: `rm -rf node_modules && bun install --frozen-lockfile`
 
 ### Supabase Connection Issues
 - **Without Supabase**: Application works with mock client, shows fetch errors (expected)
@@ -349,7 +349,7 @@ Key tables and relationships (see `supabase/migrations/`):
 ## Build Times and Performance
 
 ### Command Timing Expectations (NEVER CANCEL)
-- `npm install`: **20 seconds** - Installs 501 packages, always succeeds
+- `bun install --frozen-lockfile`: Installs the versions pinned in bun.lock
 - `npm run build`: **5 seconds** - Creates production build in `dist/`, NEVER CANCEL
 - `npm run test`: **15 seconds** - Runs 81 tests across 18 files, NEVER CANCEL  
 - `npm run lint`: **0.3 seconds** - Biome linting with warnings
