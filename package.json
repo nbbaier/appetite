@@ -4,18 +4,18 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vp dev",
     "typecheck": "tsc -b --noEmit",
-    "build": "tsc -b --noEmit && vite build",
-    "build:analyze": "tsc -b --noEmit && vite build --mode analyze",
+    "build": "tsc -b --noEmit && vp build",
+    "build:analyze": "tsc -b --noEmit && vp build --mode analyze",
     "format": "biome format --write .",
     "check": "ultracite check",
     "check:fix": "ultracite fix --formatter-enabled=false",
     "fix": "ultracite fix",
-    "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest --watch",
-    "test:coverage": "vitest run --coverage"
+    "preview": "vp preview",
+    "test": "vp test run",
+    "test:watch": "vp test --watch",
+    "test:coverage": "vp test run --coverage"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
@@ -51,7 +51,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/react-window": "^2.0.0",
     "@vitejs/plugin-react": "^6.0.1",
-    "@vitest/coverage-v8": "^4.1.2",
+    "@vitest/coverage-v8": "4.1.11",
     "autoprefixer": "^10.4.27",
     "jsdom": "^29.0.1",
     "postcss": "^8.5.8",
@@ -59,17 +59,14 @@
     "tailwindcss": "^4.2.2",
     "typescript": "^6.0.2",
     "ultracite": "7.8.3",
-    "vite": "^8.0.3",
-    "vitest": "^4.1.2"
+    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.3",
+    "vitest": "4.1.11",
+    "vite-plus": "0.3.3"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,json,jsonc,css,scss,md,mdx}": [
       "ultracite fix"
     ]
   },
-  "vitest": {
-    "test": {
-      "environment": "jsdom"
-    }
-  }
+  "packageManager": "bun@1.5.0"
 }

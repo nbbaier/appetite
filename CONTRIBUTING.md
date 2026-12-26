@@ -21,7 +21,7 @@ This project adheres to a code of conduct. By participating, you are expected to
 
 ### Prerequisites
 
-- Node.js 18+ and npm
+- Node.js matching `^20.19.0 || ^22.18.0 || >=24.11.0` (CI uses Node 20) and Bun 1.5.0
 - Git
 - A Supabase account (for database and authentication)
 
@@ -35,7 +35,7 @@ This project adheres to a code of conduct. By participating, you are expected to
 
 2. **Install dependencies:**
    ```bash
-   npm install
+   bun install --frozen-lockfile
    ```
 
 3. **Set up environment variables:**
@@ -51,13 +51,19 @@ This project adheres to a code of conduct. By participating, you are expected to
 
 4. **Run the development server:**
    ```bash
-   npm run dev
+   bun run dev
    ```
 
 5. **Run tests:**
    ```bash
-   npm test
+   bun run test
    ```
+
+Use the local Vite+ CLI with `bun run vp run types:cached` for repeated type checks.
+It restores both TypeScript build-info files on a hit. Run `bun run typecheck`
+for an uncached check. CI and `bun run build` always run TypeScript directly.
+Keep the task inputs in sync when adding a project or importing sources outside
+`src`. Run `bun install --frozen-lockfile` after changing branches.
 
 ## Development Workflow
 
@@ -81,8 +87,8 @@ git checkout -b feature/your-feature-name
 
 1. Make your changes in your feature branch
 2. Write or update tests as needed
-3. Ensure all tests pass: `npm test`
-4. Ensure code is properly formatted: `npm run check:fix`
+3. Ensure all tests pass: `bun run test`
+4. Ensure code is properly formatted: `bun run check:fix`
 5. Commit your changes (see [Commit Messages](#commit-messages))
 
 ### Pre-commit Hooks
@@ -150,13 +156,13 @@ src/
 
 ```bash
 # Run all tests
-npm test
+bun run test
 
 # Run tests in watch mode
-npm run test:watch
+bun run test:watch
 
 # Run tests with coverage
-npm run test:coverage
+bun run test:coverage
 ```
 
 ### Writing Tests
@@ -240,9 +246,9 @@ Fixes #456
 
 ### Before Submitting
 
-1. ✅ All tests pass (`npm test`)
-2. ✅ Code is properly formatted (`npm run check:fix`)
-3. ✅ No TypeScript errors (`npm run build`)
+1. ✅ All tests pass (`bun run test`)
+2. ✅ Code is properly formatted (`bun run check:fix`)
+3. ✅ No TypeScript errors (`bun run build`)
 4. ✅ Tests added for new features
 5. ✅ Documentation updated (if needed)
 6. ✅ Commit messages follow convention
@@ -332,7 +338,7 @@ When requesting a feature, include:
 - Implement virtualization for long lists (react-window)
 - Lazy load routes and heavy components
 - Optimize images and assets
-- Monitor bundle size (`npm run build:analyze`)
+- Monitor bundle size (`bun run build:analyze`)
 
 ### Security
 

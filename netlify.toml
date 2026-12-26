@@ -4,5 +4,5 @@ to     = "/index.html"
 status = 200
 
 [build]
-command = "npx vite build"
+command = "npx vp build"
 publish = "dist"
