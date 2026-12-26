@@ -60,7 +60,9 @@ function AppRoutes() {
       <Route element={<Signup />} path="/signup" />
       <Route element={<Signin />} path="/signin" />
       {!signedIn && <Route element={<LandingPage />} path="/" />}
-      <Route element={signedIn ? <ProtectedLayout /> : <Signin />}>
+      <Route
+        element={signedIn ? <ProtectedLayout /> : <Signin preserveLocation />}
+      >
         {signedIn && <Route element={<Dashboard />} index />}
         <Route element={<Assistant />} path="/assistant" />
         <Route element={<Pantry />} path="/pantry" />

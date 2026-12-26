@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
@@ -6,6 +6,7 @@ import { recipeService } from "./lib/database";
 
 const auth = vi.hoisted(() => ({
   loading: false,
+  signIn: vi.fn(),
   isSupabaseConnected: true,
   user: null as { id: string } | null,
 }));
@@ -53,12 +54,31 @@ it("does not preload the recipe collection for the dashboard", async () => {
   expect(recipeService.getAll).not.toHaveBeenCalled();
 });
 
-it("keeps the protected URL and opens it after sign-in", async () => {
-  window.history.replaceState(null, "", "/pantry");
+it.each([
+  ["/pantry?sort=name#items", "/pantry?sort=name#items", "Pantry"],
+  ["/signin", "/", "Dashboard"],
+])("submits the sign-in form at %s and opens %s", async (start, destination, heading) => {
+  window.history.replaceState(null, "", start);
+  auth.signIn.mockImplementationOnce(async () => {
+    auth.user = { id: "user" };
+    return { error: null };
+  });
   const { rerender } = render(<App />);
-  expect(await screen.findByRole("button", { name: "Sign In" })).toBeTruthy();
+  const submit = await screen.findByRole("button", { name: "Sign In" });
   expect(recipeService.getAll).not.toHaveBeenCalled();
-  auth.user = { id: "user" };
+  fireEvent.change(screen.getByLabelText("Email"), {
+    target: { value: "test@example.com" },
+  });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "password" },
+  });
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(auth.signIn).toHaveBeenCalledWith("test@example.com", "password");
   rerender(<App />);
-  expect(await screen.findByRole("heading", { name: "Pantry" })).toBeTruthy();
+  expect(window.location.href).toBe(
+    new URL(destination, window.location.origin).href
+  );
+  expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
 });

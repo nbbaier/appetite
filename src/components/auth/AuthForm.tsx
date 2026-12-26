@@ -31,9 +31,10 @@ import { Input } from "../ui/input";
 
 interface AuthFormProps {
   initialMode?: "signup" | "signin";
+  preserveLocation?: boolean;
 }
 
-function AuthFormRaw({ initialMode }: AuthFormProps) {
+function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
   const [isSignUp, setIsSignUp] = useState(initialMode === "signup");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +71,9 @@ function AuthFormRaw({ initialMode }: AuthFormProps) {
         if (error) {
           throw error;
         }
-        navigate("/");
+        if (!preserveLocation) {
+          navigate("/");
+        }
       }
     } catch (err: unknown) {
       setError(handleApiError(err));
