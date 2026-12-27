@@ -7,7 +7,7 @@ Always follow these instructions first and fallback to additional search and con
 ### System Requirements
 
 ### Prerequisites
-- **Node.js**: Use Node 20.19+ on the CI major, or a version supported by Vite+ in CONTRIBUTING.md
+- **Node.js**: Use Node 24 (24.15+), as in CI, or another version listed in CONTRIBUTING.md
 - **Bun**: Version 1.5.0 for installs, as pinned in package.json. npm can also run scripts.
 - **Operating System**: Linux, macOS, or Windows with WSL
 - **Memory**: 2GB+ available for development

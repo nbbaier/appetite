@@ -57,28 +57,31 @@ it("does not preload the recipe collection for the dashboard", async () => {
 it.each([
   ["/pantry?sort=name#items", "/pantry?sort=name#items", "Pantry"],
   ["/signin", "/", "Dashboard"],
-])("submits the sign-in form at %s and opens %s", async (start, destination, heading) => {
-  window.history.replaceState(null, "", start);
-  auth.signIn.mockImplementationOnce(async () => {
-    auth.user = { id: "user" };
-    return { error: null };
-  });
-  const { rerender } = render(<App />);
-  const submit = await screen.findByRole("button", { name: "Sign In" });
-  expect(recipeService.getAll).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Email"), {
-    target: { value: "test@example.com" },
-  });
-  fireEvent.change(screen.getByLabelText("Password"), {
-    target: { value: "password" },
-  });
-  await act(async () => {
-    fireEvent.click(submit);
-  });
-  expect(auth.signIn).toHaveBeenCalledWith("test@example.com", "password");
-  rerender(<App />);
-  expect(window.location.href).toBe(
-    new URL(destination, window.location.origin).href
-  );
-  expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
-});
+])(
+  "submits the sign-in form at %s and opens %s",
+  async (start, destination, heading) => {
+    window.history.replaceState(null, "", start);
+    auth.signIn.mockImplementationOnce(async () => {
+      auth.user = { id: "user" };
+      return { error: null };
+    });
+    const { rerender } = render(<App />);
+    const submit = await screen.findByRole("button", { name: "Sign In" });
+    expect(recipeService.getAll).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "test@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "password" },
+    });
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+    expect(auth.signIn).toHaveBeenCalledWith("test@example.com", "password");
+    rerender(<App />);
+    expect(window.location.href).toBe(
+      new URL(destination, window.location.origin).href
+    );
+    expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+  }
+);

@@ -1,6 +1,6 @@
 // biome-ignore-all assist/source/organizeImports: needed for testing
 // @ts-nocheck
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AddEditItemForm } from "./AddEditItemForm";

@@ -12,8 +12,7 @@ export interface ValidationError {
  * Result type for validation operations
  */
 export type ValidationResult<T> =
-  | { success: true; data: T }
-  | { success: false; errors: ValidationError[] };
+  { success: true; data: T } | { success: false; errors: ValidationError[] };
 
 /**
  * Formats Zod errors into user-friendly ValidationError array

@@ -21,7 +21,7 @@ This project adheres to a code of conduct. By participating, you are expected to
 
 ### Prerequisites
 
-- Node.js matching `^20.19.0 || ^22.18.0 || >=24.11.0` (CI uses Node 20) and Bun 1.5.0
+- Node.js matching `^22.22.2 || ^24.15.0 || >=26.0.0` (CI uses Node 24) and Bun 1.5.0
 - Git
 - A Supabase account (for database and authentication)
 

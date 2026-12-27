@@ -6,3 +6,6 @@ status = 200
 [build]
 command = "npx vp build"
 publish = "dist"
+
+[build.environment]
+NODE_VERSION = "24"
