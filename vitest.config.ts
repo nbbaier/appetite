@@ -4,5 +4,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    maxWorkers: 3,
+    pool: "vmThreads",
   },
 });
