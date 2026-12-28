@@ -3,8 +3,9 @@
   "extends": ["ultracite/biome/core", "ultracite/biome/react"],
   "files": {
     "ignoreUnknown": false,
+    // Markdown is excluded: Biome only began formatting it after 2.4.
     // *.example.* are illustrative doc files (comment-only), not real source.
-    "includes": ["!dist", "!public/**/*.svg", "!**/*.example.*"]
+    "includes": ["!dist", "!public/**/*.svg", "!**/*.example.*", "!**/*.md"]
   },
   "javascript": {
     "formatter": {
@@ -16,9 +17,45 @@
       "tailwindDirectives": true
     }
   },
+  "assist": {
+    "actions": {
+      "source": {
+        // New in the Ultracite 8 preset; see docs/lint-tech-debt.md.
+        "useSortedAttributes": "off",
+        "useSortedPackageJson": "off"
+      }
+    }
+  },
   "linter": {
     "rules": {
+      // Rules marked "Ultracite 8" were introduced by the 7.8 -> 8.4 upgrade
+      // and are deferred. See docs/lint-tech-debt.md.
+      "complexity": {
+        "noUselessReturn": "off" // Ultracite 8
+      },
+      "correctness": {
+        "noComponentHookFactories": "off" // Ultracite 8
+      },
+      "nursery": {
+        "useTailwindSortedClasses": "off" // Ultracite 8
+      },
+      "suspicious": {
+        // Ultracite 8
+        "noLeakedRender": "off",
+        "noReturnAssign": "off",
+        "noShadow": "off",
+        "noUnnecessaryConditions": "off"
+      },
       "style": {
+        // Ultracite 8
+        "useDestructuring": "off",
+        "useDomQuerySelector": "off",
+        "useErrorCause": "off",
+        "useImportsFirst": "off",
+        "useImportType": "off",
+        "useReduceTypeParameter": "off",
+        "useThisInClassMethods": "off",
+        "useUnicodeRegex": "off",
         // Existing files use PascalCase components / camelCase modules.
         // Disabled for now rather than renaming the whole tree.
         "useFilenamingConvention": "off"

@@ -1,6 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import { fireEvent, render, screen } from "@testing-library/react";
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/vitest";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import * as AuthContext from "../../contexts/AuthContext";

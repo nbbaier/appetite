@@ -97,6 +97,29 @@ pass updating files + imports together) or keep the current convention
 permanently and drop this from the debt list. Until then the rule stays off so it
 doesn't mask other `style` findings.
 
+## Rules added by Ultracite 8 — deferred (project-wide)
+
+The security upgrade from Ultracite 7.8 / Biome 2.4 to 8.4 / 2.6 enabled rules
+the tree had not been checked against. They are off in `biome.jsonc` to keep the
+previous lint policy. Findings at the time of the upgrade:
+
+| Rule | Findings |
+|---|---|
+| `useTailwindSortedClasses` | 320 |
+| `noLeakedRender` | 45 |
+| `useUnicodeRegex` | 33 |
+| `noShadow` | 27 |
+| `noComponentHookFactories` | 23 |
+| `useImportType` | 12 |
+| `noUnnecessaryConditions` | 6 |
+| `useDestructuring` | 5 |
+| `useSortedAttributes`, `useImportsFirst`, `useErrorCause` | 3 each |
+| `useReduceTypeParameter` | 2 |
+| `noUselessReturn`, `useThisInClassMethods`, `useDomQuerySelector`, `noReturnAssign`, `useSortedPackageJson` | 1 each |
+
+**Refactor:** re-enable one rule at a time. Start with `noLeakedRender`, which
+can catch stray `0`/`NaN` output in JSX.
+
 ## Deliberate (non-debt) suppressions
 
 For completeness — these `biome.jsonc` opt-outs are intentional and **not**

@@ -10,14 +10,16 @@ export default defineConfig(({ mode }) => ({
         // tsc reads its own build info. Force a fresh check on misses and
         // keep the inputs in sync with both referenced TypeScript projects.
         command: "tsc -b --noEmit --force",
-        input: [
-          "src/**",
-          "tsconfig*.json",
-          "vite.config.ts",
-          "package.json",
-          "bun.lock",
-        ],
-        output: ["tsconfig.app.tsbuildinfo", "tsconfig.node.tsbuildinfo"],
+        cache: {
+          input: [
+            "src/**",
+            "tsconfig*.json",
+            "vite.config.ts",
+            "package.json",
+            "bun.lock",
+          ],
+          output: ["tsconfig.app.tsbuildinfo", "tsconfig.node.tsbuildinfo"],
+        },
       },
     },
   },
