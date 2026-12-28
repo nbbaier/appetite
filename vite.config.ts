@@ -7,9 +7,9 @@ export default defineConfig(({ mode }) => ({
   run: {
     tasks: {
       "types:cached": {
-        // tsc reads its own build info. Force a fresh check on misses and
+        // tsrs reads its own build info. Force a fresh check on misses and
         // keep the inputs in sync with both referenced TypeScript projects.
-        command: "tsc -b --noEmit --force",
+        command: "tsrs -b --noEmit --force",
         cache: {
           input: [
             "src/**",
