@@ -52,6 +52,9 @@ export interface RecipeMatchResult {
   recipe_title: string;
 }
 
+// get_low_stock_ingredients filters by user but does not return user_id
+const lowStockRowSchema = ingredientSchema.omit({ user_id: true });
+
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
 export function getFromCache<T>(key: string): T | undefined {
@@ -210,7 +213,10 @@ export const ingredientService = {
     }
 
     // Validate all returned ingredients
-    return validateArrayOrThrow(ingredientSchema, data || []);
+    return validateArrayOrThrow(lowStockRowSchema, data || []).map((row) => ({
+      ...row,
+      user_id: userId,
+    }));
   },
 
   async updateStockThreshold(
