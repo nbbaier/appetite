@@ -1,5 +1,4 @@
 import {
-  Bot,
   ChefHat,
   Clock,
   Heart,
@@ -22,6 +21,11 @@ import {
 } from "../../contexts/ChatContext";
 import { useNotification } from "../../contexts/NotificationContext";
 import {
+  EVENT_STREAM_TYPE,
+  readChatError,
+  requestChatReply,
+} from "../../lib/chatReply";
+import {
   chatMessageService,
   conversationService,
   ingredientService,
@@ -42,6 +46,7 @@ import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
 import { ConversationBar } from "./ConversationBar";
 import { WELCOME_MESSAGE_ID } from "./MessageContent";
 import { MessageRow } from "./MessageRow";
+import { StreamingReply, type StreamingReplyHandle } from "./StreamingReply";
 
 export interface Message {
   content: string;
@@ -57,14 +62,6 @@ export interface APIError {
   details?: unknown;
   message: string;
   requestId?: string;
-}
-
-// API response types
-export interface ChatAPIResponse {
-  error?: APIError;
-  message: string;
-  requestId?: string;
-  usage?: unknown;
 }
 
 const QUICK_PROMPTS = [
@@ -115,7 +112,45 @@ const ERROR_MESSAGES: Record<string, string> = {
   http_error:
     "A network error occurred. Please check your connection and try again.",
   api_error: "An error occurred with the AI service. Please try again.",
+  reply_interrupted: "The reply was cut off. You can retry your message.",
 };
+
+// Saved with the text, so that a partial recipe never looks complete.
+const INTERRUPTED_NOTE = "\n\n*(This reply was interrupted.)*";
+
+function suggestFollowUps(reply: string): string[] {
+  const text = reply.toLowerCase();
+  if (text.includes("recipe") || text.includes("cook")) {
+    return [
+      "Show me more recipes",
+      "What about vegetarian options?",
+      "I want something quick",
+      "Help me plan meals for the week",
+    ];
+  }
+  if (text.includes("ingredient") || text.includes("pantry")) {
+    return [
+      "What can I cook with these ingredients?",
+      "How should I store these ingredients?",
+      "What's a good substitute for this ingredient?",
+      "Help me use up leftovers",
+    ];
+  }
+  return [
+    "What can I cook tonight?",
+    "Suggest a recipe for dinner",
+    "Help me meal prep",
+    "What's expiring in my pantry?",
+  ];
+}
+
+const whenAborted = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve();
+    }
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 
 function AIChat() {
   const { user } = useAuth();
@@ -132,6 +167,12 @@ function AIChat() {
     useState<UserPreferences | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
+  const streamingReplyRef = useRef<StreamingReplyHandle>(null);
+  // Aborted when the user leaves the open conversation or the page.
+  const viewRef = useRef(new AbortController());
+  // The last write to each conversation. Writes run in order, because the
+  // database orders messages by when they were saved.
+  const savesRef = useRef(new Map<string, Promise<void>>());
   const [error, setError] = useState<APIError | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const { notify } = useNotification();
@@ -195,9 +236,11 @@ function AIChat() {
     async (conversationId: string) => {
       setLoadingMessages(true);
       try {
+        await savesRef.current.get(conversationId);
         const supaMessages = await chatMessageService.getAll(conversationId);
         dispatch({
           type: "SET_MESSAGES",
+          conversationId,
           payload: supaMessages.map((msg) => ({
             id: msg.id,
             type: msg.sender,
@@ -248,6 +291,22 @@ function AIChat() {
   }, [activeConversationId, loadMessages]);
 
   useEffect(() => {
+    viewRef.current = new AbortController();
+    return () => viewRef.current.abort();
+  }, []);
+
+  useEffect(() => {
+    // Opening the first conversation does not leave one.
+    if (!activeConversationId) {
+      return;
+    }
+    return () => {
+      viewRef.current.abort();
+      viewRef.current = new AbortController();
+    };
+  }, [activeConversationId]);
+
+  useEffect(() => {
     // Scroll to bottom when new messages are added
     if (scrollAreaRef.current) {
       const scrollElement = scrollAreaRef.current.querySelector(
@@ -259,10 +318,12 @@ function AIChat() {
     }
   }, []);
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
-  const generateAIResponse = async (userMessage: string): Promise<Message> => {
-    setError(null);
-    try {
+  const requestReply = (
+    userMessage: string,
+    view: AbortSignal,
+    onText: (text: string) => void
+  ): Promise<string> => {
+    const send = async (signal: AbortSignal): Promise<Response> => {
       const conversationMessages = messages
         .filter((msg) => msg.type !== "ai" || !msg.suggestions)
         .map((msg) => ({
@@ -290,6 +351,7 @@ function AIChat() {
         {
           method: "POST",
           headers: {
+            Accept: `${EVENT_STREAM_TYPE}, application/json`,
             Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
             "Content-Type": "application/json",
           },
@@ -297,159 +359,153 @@ function AIChat() {
             messages: conversationMessages,
             ...userContext,
           }),
+          signal,
         }
       );
       if (!response.ok) {
-        let data: ChatAPIResponse;
+        throw await readChatError(response);
+      }
+      return response;
+    };
+    return requestChatReply({ onText, send, signal: view });
+  };
+
+  const reportError = (code: string, err: unknown) => {
+    setError({ code, message: handleApiError(err) });
+    notify(ERROR_MESSAGES[code] ?? handleApiError(err), { type: "error" });
+  };
+
+  const save = (
+    conversationId: string | null,
+    write: (conversationId: string) => Promise<unknown>
+  ) => {
+    if (!conversationId) {
+      return;
+    }
+    const previous = savesRef.current.get(conversationId);
+    savesRef.current.set(
+      conversationId,
+      (async () => {
+        await previous;
         try {
-          data = (await response.json()) as ChatAPIResponse;
-        } catch {
-          data = {
-            message: "",
-            error: {
-              code: "http_error",
-              message: `API request failed: ${response.status}`,
-            },
-          };
-        }
-        const apiError: APIError = data.error || {
-          code: "http_error",
-          message: `API request failed: ${response.status}`,
-        };
-        setError({
-          code: apiError.code,
-          message: handleApiError(apiError),
-        });
-        notify(handleApiError(apiError), { type: "error" });
-        throw new Error(apiError.message);
-      }
-      const data = (await response.json()) as ChatAPIResponse;
-      if (data.error && typeof data.error === "object") {
-        const apiError: APIError = {
-          code: data.error.code || "api_error",
-          message: data.error.message || "Unknown error from AI backend.",
-          requestId: data.error.requestId,
-          details: data.error.details,
-        };
-        setError({
-          code: apiError.code,
-          message: handleApiError(apiError),
-        });
-        notify(handleApiError(apiError), { type: "error" });
-        throw new Error(apiError.message);
-      }
-      const aiContent = data.message;
-      let suggestions: string[] = [];
-      let recipes: Recipe[] = [];
-      if (
-        aiContent.toLowerCase().includes("recipe") ||
-        aiContent.toLowerCase().includes("cook")
-      ) {
-        suggestions = [
-          "Show me more recipes",
-          "What about vegetarian options?",
-          "I want something quick",
-          "Help me plan meals for the week",
-        ];
-      } else if (
-        aiContent.toLowerCase().includes("ingredient") ||
-        aiContent.toLowerCase().includes("pantry")
-      ) {
-        suggestions = [
-          "What can I cook with these ingredients?",
-          "How should I store these ingredients?",
-          "What's a good substitute for this ingredient?",
-          "Help me use up leftovers",
-        ];
-      } else {
-        suggestions = [
-          "What can I cook tonight?",
-          "Suggest a recipe for dinner",
-          "Help me meal prep",
-          "What's expiring in my pantry?",
-        ];
-      }
-      if (
-        aiContent.toLowerCase().includes("recipe") &&
-        userIngredients.length > 0
-      ) {
-        const ingredientNames = userIngredients.map((ing) => ing.name);
-        const canCookRecipes = await recipeService.getCanCook(ingredientNames);
-        recipes = canCookRecipes.slice(0, 2);
-      }
-      const aiMsg: Message = {
-        id: crypto.randomUUID(),
-        type: "ai",
-        content: aiContent,
-        timestamp: new Date(),
-        suggestions,
-        recipes,
-      };
-      if (activeConversationId) {
-        try {
-          await chatMessageService.create(
-            activeConversationId,
-            "ai",
-            aiContent,
-            suggestions,
-            recipes
-          );
+          await write(conversationId);
         } catch (err) {
-          setError({
-            code: "message_create_error",
-            message: handleApiError(err),
-          });
-          notify(handleApiError(err), { type: "error" });
+          reportError("message_create_error", err);
         }
-      }
-      dispatch({ type: "ADD_MESSAGE", payload: aiMsg });
-      return aiMsg;
+      })()
+    );
+  };
+
+  const findRecipeCards = async (
+    reply: string,
+    view: AbortSignal
+  ): Promise<Recipe[]> => {
+    if (
+      !reply.toLowerCase().includes("recipe") ||
+      userIngredients.length === 0
+    ) {
+      return [];
+    }
+    try {
+      const canCook = await Promise.race([
+        recipeService.getCanCook(userIngredients.map((ing) => ing.name)),
+        // Save without cards rather than wait once nobody is looking.
+        whenAborted(view),
+      ]);
+      return canCook?.slice(0, 2) ?? [];
     } catch (err) {
-      setError({
-        code: "ai_response_error",
-        message: handleApiError(err),
-      });
+      console.error("Error loading recipe cards:", err);
       notify(handleApiError(err), { type: "error" });
-      throw err;
+      return [];
     }
   };
 
+  const addMessage = (
+    conversationId: string | null,
+    message: Pick<Message, "content" | "type"> & Partial<Message>
+  ) => {
+    const id = crypto.randomUUID();
+    dispatch({
+      type: "ADD_MESSAGE",
+      conversationId,
+      payload: { id, timestamp: new Date(), ...message },
+    });
+    return id;
+  };
+
+  const finishReply = (
+    conversationId: string | null,
+    view: AbortSignal,
+    content: string
+  ) => {
+    const suggestions = suggestFollowUps(content);
+    const id = addMessage(conversationId, { type: "ai", content, suggestions });
+    const cards = findRecipeCards(content, view).then((recipes) => {
+      if (recipes.length > 0) {
+        dispatch({ type: "SET_RECIPES", payload: { id, recipes } });
+      }
+      return recipes;
+    });
+    save(conversationId, async (savedIn) =>
+      chatMessageService.create(
+        savedIn,
+        "ai",
+        content,
+        suggestions,
+        await cards
+      )
+    );
+  };
+
+  const failReply = (
+    conversationId: string | null,
+    view: AbortSignal,
+    received: string,
+    err: unknown
+  ) => {
+    const partial = received && received + INTERRUPTED_NOTE;
+    if (partial) {
+      save(conversationId, (id) =>
+        chatMessageService.create(id, "ai", partial)
+      );
+    }
+    if (view.aborted) {
+      return;
+    }
+    console.error("Error generating AI response:", err);
+    reportError(partial ? "reply_interrupted" : "ai_response_error", err);
+    addMessage(conversationId, {
+      type: "ai",
+      content:
+        partial ||
+        "I'm sorry, I'm having trouble processing your request right now. Please try again in a moment.",
+    });
+  };
+
   const handleSendMessage = async (text: string) => {
-    const userMsg: Message = {
-      id: Date.now().toString(),
-      type: "user",
-      content: text,
-      timestamp: new Date(),
-    };
-    dispatch({ type: "ADD_MESSAGE", payload: userMsg });
+    if (isTyping) {
+      return;
+    }
+    const conversationId = activeConversationId;
+    const view = viewRef.current.signal;
+    addMessage(conversationId, { type: "user", content: text });
     composerRef.current?.setDraft("");
     dispatch({ type: "SET_TYPING", payload: true });
     setLastUserMessage(text);
-    if (activeConversationId) {
-      try {
-        await chatMessageService.create(activeConversationId, "user", text);
-      } catch (err) {
-        setError({
-          code: "message_create_error",
-          message: handleApiError(err),
-        });
-        notify(handleApiError(err), { type: "error" });
-      }
-    }
+    setError(null);
+    save(conversationId, (id) => chatMessageService.create(id, "user", text));
+
+    let received = "";
     try {
-      const aiResponse = await generateAIResponse(text);
-      dispatch({ type: "ADD_MESSAGE", payload: aiResponse });
-    } catch (error) {
-      console.error("Error generating AI response:", error);
-      const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        type: "ai",
-        content:
-          "I'm sorry, I'm having trouble processing your request right now. Please try again in a moment.",
-        timestamp: new Date(),
-      };
-      dispatch({ type: "ADD_MESSAGE", payload: errorMessage });
-    } finally {
+      await requestReply(text, view, (textSoFar) => {
+        received = textSoFar;
+        streamingReplyRef.current?.show(textSoFar);
+      });
+      finishReply(conversationId, view, received);
+    } catch (err) {
+      failReply(conversationId, view, received, err);
+    }
+    if (!view.aborted) {
       dispatch({ type: "SET_TYPING", payload: false });
     }
   };
@@ -504,28 +560,11 @@ function AIChat() {
             />
           ))}
 
-          {/* Typing Indicator */}
           {isTyping && (
-            <div className="flex justify-start">
-              <div className="flex items-start space-x-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500 text-white">
-                  <Bot className="h-4 w-4" />
-                </div>
-                <div className="rounded-lg border border-gray-200 bg-white px-4 py-2">
-                  <div className="flex space-x-1">
-                    <div className="h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                    <div
-                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                      style={{ animationDelay: "0.1s" }}
-                    />
-                    <div
-                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                      style={{ animationDelay: "0.2s" }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
+            <StreamingReply
+              onSuggestion={sendSuggestion}
+              ref={streamingReplyRef}
+            />
           )}
         </div>
       </ScrollArea>

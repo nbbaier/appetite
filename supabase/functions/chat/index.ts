@@ -365,6 +365,9 @@ Deno.serve(async (req: Request) => {
       { role: "system", content: systemContent },
       ...messages,
     ];
+    // Clients that do not ask for a stream get the whole reply as JSON.
+    const wantsStream =
+      req.headers.get("accept")?.includes("text/event-stream") ?? false;
     const openaiResponse = await fetch(
       "https://api.openai.com/v1/chat/completions",
       {
@@ -378,7 +381,7 @@ Deno.serve(async (req: Request) => {
           messages: openaiMessages,
           max_tokens: 1000,
           temperature: 0.7,
-          stream: false,
+          stream: wantsStream,
         }),
       }
     );
@@ -405,6 +408,18 @@ Deno.serve(async (req: Request) => {
         errorData,
         requestId
       );
+    }
+    if (wantsStream && openaiResponse.body) {
+      // Passed through as is. If the client disconnects, this response is
+      // cancelled, which also cancels the OpenAI request.
+      return new Response(openaiResponse.body, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+        },
+      });
     }
     const openaiData = await openaiResponse.json();
     const assistantMessage = openaiData.choices?.[0]?.message?.content;

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -8,7 +14,12 @@ import {
   recipeService,
   userPreferencesService,
 } from "../../lib/database";
-import type { ChatMessage, Conversation } from "../../types";
+import type {
+  ChatMessage,
+  Conversation,
+  Ingredient,
+  Recipe,
+} from "../../types";
 import AIChatWithProvider from "./AIChat";
 
 const { renderedMessages, useAuth } = vi.hoisted(() => {
@@ -73,7 +84,7 @@ const lastRequestMessages = () =>
 
 async function renderChat(messages = history) {
   vi.mocked(chatMessageService.getAll).mockResolvedValue(messages);
-  render(<AIChatWithProvider />);
+  const view = render(<AIChatWithProvider />);
   await screen.findByRole("button", { name: /Lunches/ });
   await waitFor(() =>
     expect(screen.queryByText(/I'm your AI cooking assistant/)).toBeNull()
@@ -81,7 +92,59 @@ async function renderChat(messages = history) {
   if (messages.length > 0) {
     await screen.findByText(messages[0].content);
   }
+  return view;
 }
+
+// jsdom does not define ReadableStream, but Response bodies are one.
+const Stream = new Response("").body?.constructor as typeof ReadableStream;
+
+/** Makes the chat function stream a reply that the test feeds by hand. */
+function streamReplies() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let signal: AbortSignal | null | undefined;
+  fetchMock.mockImplementation(async (_url, init) => {
+    signal = init?.signal;
+    const body = new Stream<Uint8Array>({
+      start: (c) => {
+        controller = c;
+      },
+    });
+    signal?.addEventListener("abort", () => controller.error(signal?.reason));
+    return new Response(body, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  });
+  const push = (data: string) =>
+    act(async () => controller.enqueue(encoder.encode(`data: ${data}\n\n`)));
+  return {
+    text: (content: string) =>
+      push(JSON.stringify({ choices: [{ delta: { content } }] })),
+    done: () => push("[DONE]"),
+    drop: () => act(async () => controller.error(new TypeError("dropped"))),
+    isAborted: () => signal?.aborted,
+  };
+}
+
+async function ask(text: string) {
+  const calls = fetchMock.mock.calls.length;
+  type(text);
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(calls + 1));
+}
+
+const savedReplies = () =>
+  vi
+    .mocked(chatMessageService.create)
+    .mock.calls.filter(([, sender]) => sender === "ai");
+const openLunches = async () => {
+  vi.mocked(chatMessageService.getAll).mockResolvedValue([
+    { ...history[0], id: "m9", content: "Lunch chat" },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Lunches/ }));
+  await screen.findByText("Lunch chat");
+};
+const soupRecipe = { id: "r1", title: "Soup" } as Recipe;
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
@@ -201,4 +264,138 @@ it("keeps the draft when switching conversations", async () => {
   );
   await screen.findByText("Hello cook");
   expect(composer()).toHaveValue("draft");
+});
+
+it("shows the reply as it arrives without re-rendering other messages", async () => {
+  const stream = streamReplies();
+  await renderChat();
+  await ask("soup?");
+  renderedMessages.length = 0;
+
+  await stream.text("Try **leek");
+  expect(await screen.findByText("Try **leek")).toBeVisible();
+  expect(composer()).toBeDisabled();
+  await stream.text("** soup");
+  expect(await screen.findByText("Try **leek** soup")).toBeVisible();
+  await stream.done();
+
+  await waitFor(() => expect(composer()).toBeEnabled());
+  expect(screen.getAllByText("Try **leek** soup")).toHaveLength(1);
+  expect(new Set(renderedMessages)).toEqual(
+    new Set(["Try **leek", "Try **leek** soup"])
+  );
+  await waitFor(() => expect(savedReplies()).toHaveLength(1));
+  expect(savedReplies()[0].slice(0, 3)).toEqual([
+    "c1",
+    "ai",
+    "Try **leek** soup",
+  ]);
+  const headers = new Headers(fetchMock.mock.lastCall?.[1]?.headers);
+  expect(headers.get("Accept")).toContain("text/event-stream");
+});
+
+it("unlocks the input before the recipe cards load, then saves once with them", async () => {
+  let resolveCards: (recipes: Recipe[]) => void = () => undefined;
+  vi.mocked(ingredientService.getAll).mockResolvedValue([
+    { name: "Leek" } as Ingredient,
+  ]);
+  vi.mocked(recipeService.getCanCook).mockReturnValue(
+    new Promise((resolve) => {
+      resolveCards = resolve;
+    })
+  );
+  fetchMock.mockImplementation(async () => reply({ message: "A recipe" }));
+  await renderChat();
+  await ask("first");
+
+  expect(await screen.findByText("A recipe")).toBeVisible();
+  await waitFor(() => expect(composer()).toBeEnabled());
+  expect(savedReplies()).toEqual([]);
+  await ask("second"); // Must be saved after the first reply.
+  expect(sentTexts()).toEqual(["first"]);
+
+  await act(async () => resolveCards([soupRecipe]));
+
+  expect((await screen.findAllByText("Soup")).length).toBeGreaterThan(0);
+  await waitFor(() => expect(sentTexts()).toEqual(["first", "second"]));
+  expect(savedReplies()[0][4]).toEqual([soupRecipe]);
+  const order = vi
+    .mocked(chatMessageService.create)
+    .mock.calls.map(([, , content]) => content);
+  expect(order.slice(0, 3)).toEqual(["first", "A recipe", "second"]);
+});
+
+it("keeps and saves the partial reply when the connection drops", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const stream = streamReplies();
+  await renderChat();
+  await ask("soup?");
+  await stream.text("Boil for 1");
+  await stream.drop();
+
+  expect(await screen.findByText(/^Boil for 1.*interrupted/s)).toBeVisible();
+  expect(composer()).toBeEnabled();
+  expect(screen.getByText(/The reply was cut off/)).toBeVisible();
+  expect(savedReplies()).toHaveLength(1);
+  expect(savedReplies()[0][2]).toMatch(/^Boil for 1.*interrupted/s);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(composer()).toHaveValue("soup?");
+});
+
+it("stops the reply on a conversation switch and keeps it out of the new one", async () => {
+  const stream = streamReplies();
+  await renderChat();
+  await ask("soup?");
+  await stream.text("Half a reply");
+  await screen.findByText("Half a reply");
+
+  await openLunches();
+
+  expect(stream.isAborted()).toBe(true);
+  expect(composer()).toBeEnabled();
+  expect(screen.queryByText(/Half a reply/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(savedReplies()).toHaveLength(1);
+  expect(savedReplies()[0][0]).toBe("c1");
+});
+
+it("saves a finished reply without cards if the user leaves before they load", async () => {
+  vi.mocked(ingredientService.getAll).mockResolvedValue([
+    { name: "Leek" } as Ingredient,
+  ]);
+  vi.mocked(recipeService.getCanCook).mockReturnValue(
+    new Promise(() => undefined)
+  );
+  fetchMock.mockImplementation(async () => reply({ message: "A recipe" }));
+  await renderChat();
+  await ask("soup?");
+  await screen.findByText("A recipe");
+  expect(savedReplies()).toEqual([]);
+
+  await openLunches();
+
+  await waitFor(() => expect(savedReplies()).toHaveLength(1));
+  expect(savedReplies()[0][0]).toBe("c1");
+  expect(savedReplies()[0][4]).toEqual([]);
+  expect(screen.queryByText("A recipe")).toBeNull();
+});
+
+it("stops the reply when the page closes", async () => {
+  const stream = streamReplies();
+  const { unmount } = await renderChat();
+  await ask("soup?");
+  unmount();
+  expect(stream.isAborted()).toBe(true);
+});
+
+it("ignores suggestions while a reply is arriving", async () => {
+  const stream = streamReplies();
+  await renderChat();
+  await ask("soup?");
+  fireEvent.click(screen.getByRole("button", { name: "Something quick" }));
+  await stream.text("Soup");
+  await stream.done();
+  await waitFor(() => expect(composer()).toBeEnabled());
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(sentTexts()).toEqual(["soup?"]);
 });
