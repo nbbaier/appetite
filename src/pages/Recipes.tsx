@@ -22,18 +22,18 @@ import {
   CardTitle,
 } from "../components/ui/card";
 import { useAuth } from "../contexts/AuthContext";
+import { usePantry } from "../contexts/PantryContext";
 import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
 import type { RecipeMatchResult } from "../lib/database";
 import {
   clearCache,
   getFromCache,
-  ingredientService,
   leftoverService,
   recipeService,
   setToCache,
   shoppingListService,
 } from "../lib/database";
-import type { Ingredient, Recipe, ShoppingList } from "../types";
+import type { Recipe, ShoppingList } from "../types";
 
 export function Recipes() {
   return (
@@ -60,7 +60,7 @@ function RecipeContent() {
     updateRecipe,
     deleteRecipe,
   } = useRecipe();
-  const [userIngredients, setUserIngredients] = useState<Ingredient[]>([]);
+  const { ingredients: userIngredients, hasLoaded: pantryLoaded } = usePantry();
   const [userShoppingLists, setUserShoppingLists] = useState<ShoppingList[]>(
     []
   );
@@ -121,15 +121,6 @@ function RecipeContent() {
         return;
       }
       try {
-        // Caching for ingredients
-        let ingredientsData = getFromCache<Ingredient[]>(
-          `ingredients_${user.id}`
-        );
-        if (!ingredientsData) {
-          ingredientsData = await ingredientService.getAll(user.id);
-          setToCache(`ingredients_${user.id}`, ingredientsData);
-        }
-        setUserIngredients(ingredientsData);
         // Caching for shopping lists
         let shoppingListsData = getFromCache<ShoppingList[]>(
           `shoppingLists_${user.id}`
@@ -727,7 +718,10 @@ function RecipeContent() {
               <div className="flex flex-col space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
                 <Button
                   className="flex items-center justify-center space-x-2"
-                  disabled={!selectedShoppingListId || addingToShopping}
+                  disabled={
+                    !(selectedShoppingListId && pantryLoaded) ||
+                    addingToShopping
+                  }
                   onClick={addMissingToShoppingList}
                 >
                   <Plus className="h-4 w-4" />

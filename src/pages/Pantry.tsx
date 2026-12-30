@@ -45,7 +45,6 @@ import { useNotification } from "../contexts/NotificationContext";
 import { usePantry } from "../contexts/PantryContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
-import { clearCache } from "../lib/database";
 import { handleApiError, logError } from "../lib/errorUtils";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Ingredient } from "../types";
@@ -233,7 +232,6 @@ export function Pantry() {
         } else {
           await addIngredient(ingredientData);
         }
-        clearCache(`ingredients_${user.id}`);
         reset();
         setShowAddForm(false);
         setEditingIngredient(null);
@@ -340,7 +338,6 @@ export function Pantry() {
       }));
 
       await addIngredients(ingredientBatch);
-      clearCache(`ingredients_${user.id}`);
       notify(
         `Added ${ingredientBatch.length} ingredient${ingredientBatch.length === 1 ? "" : "s"} to your pantry`,
         { type: "success" }

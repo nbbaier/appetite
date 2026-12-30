@@ -20,20 +20,15 @@ import {
   useChatDispatch,
 } from "../../contexts/ChatContext";
 import { useNotification } from "../../contexts/NotificationContext";
+import { usePantry } from "../../contexts/PantryContext";
 import {
   chatMessageService,
   conversationService,
-  ingredientService,
   recipeService,
   userPreferencesService,
 } from "../../lib/database";
 import { handleApiError } from "../../lib/errorUtils";
-import type {
-  Conversation,
-  Ingredient,
-  Recipe,
-  UserPreferences,
-} from "../../types";
+import type { Conversation, Recipe, UserPreferences } from "../../types";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -123,8 +118,7 @@ function AIChat() {
   const [_conversations, setConversations] = useState<Conversation[]>([]);
   const [_loadingConversations, setLoadingConversations] = useState(false);
   const [_loadingMessages, setLoadingMessages] = useState(false);
-  const [userIngredients, setUserIngredients] = useState<Ingredient[]>([]);
-  const [_availableRecipes, setAvailableRecipes] = useState<Recipe[]>([]);
+  const { ingredients: userIngredients } = usePantry();
   const [userPreferences, setUserPreferences] =
     useState<UserPreferences | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -139,14 +133,7 @@ function AIChat() {
     }
 
     try {
-      const [ingredients, recipes, preferences] = await Promise.all([
-        ingredientService.getAll(user.id),
-        recipeService.getAll(),
-        userPreferencesService.getPreferences(user.id),
-      ]);
-      setUserIngredients(ingredients);
-      setAvailableRecipes(recipes);
-      setUserPreferences(preferences);
+      setUserPreferences(await userPreferencesService.getPreferences(user.id));
     } catch (error) {
       console.error("Error loading user data:", error);
       notify(handleApiError(error), { type: "error" });
