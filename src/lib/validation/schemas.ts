@@ -6,14 +6,25 @@ import { z } from "zod";
 const uuidSchema = z.string().uuid("Invalid UUID format");
 const emailSchema = z.string().email("Invalid email address");
 const urlSchema = z.string().url("Invalid URL format").optional();
-const dateStringSchema = z.string().datetime("Invalid datetime format");
+// PostgREST serializes timestamptz with a numeric offset ("+00:00"), not "Z".
+const dateStringSchema = z
+  .string()
+  .datetime({ offset: true, message: "Invalid datetime format" });
+const calendarDateSchema = z.string().date("Invalid date format");
 const positiveNumberSchema = z.number().positive("Must be a positive number");
 const nonNegativeNumberSchema = z.number().nonnegative("Must be non-negative");
 
 /**
+ * Nullable database columns arrive as null, while the app types model them as
+ * optional. Row schemas accept null and hand the app undefined.
+ */
+const nullableColumn = <T extends z.ZodType>(schema: T) =>
+  schema.nullish().transform((value) => value ?? undefined);
+
+/**
  * Ingredient Schema
  */
-export const ingredientSchema = z.object({
+const ingredientFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
   name: z
@@ -32,14 +43,23 @@ export const ingredientSchema = z.object({
     .min(1, "Category is required")
     .max(100, "Category name too long")
     .trim(),
-  expiration_date: dateStringSchema.optional(),
+  expiration_date: calendarDateSchema.optional(),
   notes: z.string().max(1000, "Notes too long").optional(),
   low_stock_threshold: nonNegativeNumberSchema.optional(),
   created_at: dateStringSchema,
   updated_at: dateStringSchema,
 });
 
-export const ingredientInsertSchema = ingredientSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const ingredientSchema = ingredientFields.extend({
+  quantity: nonNegativeNumberSchema,
+  unit: z.string(),
+  expiration_date: nullableColumn(calendarDateSchema),
+  notes: nullableColumn(z.string()),
+  low_stock_threshold: nullableColumn(nonNegativeNumberSchema),
+});
+
+export const ingredientInsertSchema = ingredientFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -52,7 +72,7 @@ export const ingredientUpdateSchema = ingredientInsertSchema.partial().omit({
 /**
  * Recipe Schema
  */
-export const recipeSchema = z.object({
+const recipeFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
   title: z
@@ -75,7 +95,16 @@ export const recipeSchema = z.object({
   updated_at: dateStringSchema,
 });
 
-export const recipeInsertSchema = recipeSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const recipeSchema = recipeFields.extend({
+  // Shared recipes have no owner.
+  user_id: uuidSchema.nullable(),
+  description: z.string(),
+  image_url: nullableColumn(z.string()),
+  cuisine_type: nullableColumn(z.string()),
+});
+
+export const recipeInsertSchema = recipeFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -96,13 +125,9 @@ export const recipeIngredientSchema = z.object({
     .min(1, "Ingredient name is required")
     .max(255, "Ingredient name too long")
     .trim(),
-  quantity: positiveNumberSchema,
-  unit: z
-    .string()
-    .min(1, "Unit is required")
-    .max(50, "Unit name too long")
-    .trim(),
-  notes: z.string().max(500, "Notes too long").optional(),
+  quantity: nonNegativeNumberSchema,
+  unit: z.string(),
+  notes: nullableColumn(z.string()),
 });
 
 /**
@@ -122,7 +147,7 @@ export const recipeInstructionSchema = z.object({
 /**
  * Shopping List Schema
  */
-export const shoppingListSchema = z.object({
+const shoppingListFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
   name: z
@@ -135,7 +160,12 @@ export const shoppingListSchema = z.object({
   updated_at: dateStringSchema,
 });
 
-export const shoppingListInsertSchema = shoppingListSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const shoppingListSchema = shoppingListFields.extend({
+  description: nullableColumn(z.string()),
+});
+
+export const shoppingListInsertSchema = shoppingListFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -150,7 +180,7 @@ export const shoppingListUpdateSchema = shoppingListInsertSchema
 /**
  * Shopping List Item Schema
  */
-export const shoppingListItemSchema = z.object({
+const shoppingListItemFields = z.object({
   id: uuidSchema,
   shopping_list_id: uuidSchema,
   name: z
@@ -176,7 +206,14 @@ export const shoppingListItemSchema = z.object({
   updated_at: dateStringSchema,
 });
 
-export const shoppingListItemInsertSchema = shoppingListItemSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const shoppingListItemSchema = shoppingListItemFields.extend({
+  unit: z.string(),
+  notes: nullableColumn(z.string()),
+  recipe_id: nullableColumn(uuidSchema),
+});
+
+export const shoppingListItemInsertSchema = shoppingListItemFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -261,7 +298,7 @@ export const userPreferencesUpdateSchema = userPreferencesInsertSchema
 /**
  * Leftover Schema
  */
-export const leftoverSchema = z.object({
+const leftoverFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
   name: z
@@ -275,14 +312,23 @@ export const leftoverSchema = z.object({
     .min(1, "Unit is required")
     .max(50, "Unit name too long")
     .trim(),
-  expiration_date: z.string().date("Invalid date format").optional(),
+  expiration_date: calendarDateSchema.optional(),
   source_recipe_id: uuidSchema.optional(),
   notes: z.string().max(1000, "Notes too long").optional(),
   created_at: dateStringSchema,
   updated_at: dateStringSchema,
 });
 
-export const leftoverInsertSchema = leftoverSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const leftoverSchema = leftoverFields.extend({
+  quantity: nonNegativeNumberSchema,
+  unit: z.string(),
+  expiration_date: nullableColumn(calendarDateSchema),
+  source_recipe_id: nullableColumn(uuidSchema),
+  notes: nullableColumn(z.string()),
+});
+
+export const leftoverInsertSchema = leftoverFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
