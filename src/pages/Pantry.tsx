@@ -202,9 +202,9 @@ export function Pantry() {
       criticalDays: settings.expiration_threshold_days,
       warningDays: Math.max(settings.expiration_threshold_days + 4, 7),
       notificationEnabled: settings.notification_enabled,
-      onNotify: ({ item, notificationType, message }) => {
+      onNotify: ({ description, notificationType, message }) => {
         toast(message, {
-          description: `${item.type === "ingredient" ? "Ingredient" : "Leftover"}: ${item.name}`,
+          description,
           duration: 8000,
           className: NOTIF_CLASS[notificationType] ?? NOTIF_CLASS.warning,
           icon: (
