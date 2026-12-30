@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { supabase } from "../lib/supabase";
@@ -325,5 +326,132 @@ describe("AuthContext", () => {
     await waitFor(() => {
       expect(result?.error).toBeTruthy();
     });
+  });
+});
+
+describe("AuthContext user identity", () => {
+  const baseUser: User = {
+    id: "user-1",
+    aud: "authenticated",
+    email: "a@example.test",
+    app_metadata: { provider: "email" },
+    user_metadata: { full_name: "Ada" },
+    created_at: "2026-01-01T00:00:00Z",
+    last_sign_in_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+
+  // A fresh copy each time, as Supabase sends with every event.
+  const sessionFor = (token: string, changes: Partial<User> = {}): Session => ({
+    access_token: token,
+    refresh_token: `refresh-${token}`,
+    expires_in: 3600,
+    token_type: "bearer",
+    user: structuredClone({ ...baseUser, ...changes }),
+  });
+
+  async function renderSignedIn() {
+    const onUserEffect = vi.fn();
+    const seen: { user: User | null; session: Session | null } = {
+      user: null,
+      session: null,
+    };
+    function Probe() {
+      const { user, session } = useAuth();
+      seen.user = user;
+      seen.session = session;
+      React.useEffect(() => {
+        if (user) {
+          onUserEffect(user);
+        }
+      }, [user]);
+      return null;
+    }
+
+    (supabase.auth.getSession as Mock).mockResolvedValueOnce({
+      data: { session: sessionFor("initial") },
+      error: null,
+    });
+    render(
+      <AuthProvider isSupabaseConnectedOverride={true}>
+        <Probe />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(onUserEffect).toHaveBeenCalledTimes(1));
+
+    const listener = (supabase.auth.onAuthStateChange as Mock).mock
+      .lastCall?.[0] as (
+      event: AuthChangeEvent,
+      session: Session | null
+    ) => void;
+    const emit = (event: AuthChangeEvent, session: Session | null) =>
+      act(() => listener(event, session));
+    return { emit, onUserEffect, seen };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each<[string, AuthChangeEvent, Partial<User>]>([
+    ["initial session", "INITIAL_SESSION", {}],
+    ["tab refocus", "SIGNED_IN", {}],
+    [
+      "token refresh, which bumps timestamps",
+      "TOKEN_REFRESHED",
+      {
+        last_sign_in_at: "2026-01-02T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z",
+      },
+    ],
+  ])(
+    "keeps the user object but updates the session on %s",
+    async (_name, event, changes) => {
+      const { emit, onUserEffect, seen } = await renderSignedIn();
+      const before = seen.user;
+      const session = sessionFor("next", changes);
+
+      emit(event, session);
+
+      expect(seen.user).toBe(before);
+      expect(onUserEffect).toHaveBeenCalledTimes(1);
+      expect(seen.session).toBe(session);
+    }
+  );
+
+  it.each<[string, AuthChangeEvent, Partial<User>]>([
+    [
+      "metadata update",
+      "USER_UPDATED",
+      { user_metadata: { full_name: "Grace" } },
+    ],
+    [
+      "metadata changed elsewhere, seen on refresh",
+      "TOKEN_REFRESHED",
+      { user_metadata: { full_name: "Grace" } },
+    ],
+    ["email change", "USER_UPDATED", { email: "new@example.test" }],
+    ["different user", "SIGNED_IN", { id: "user-2" }],
+  ])("passes a new user through on %s", async (_name, event, changes) => {
+    const { emit, onUserEffect, seen } = await renderSignedIn();
+    const session = sessionFor("next", changes);
+
+    emit(event, session);
+
+    expect(seen.user).toBe(session.user);
+    expect(onUserEffect).toHaveBeenCalledTimes(2);
+    expect(seen.session).toBe(session);
+  });
+
+  it("clears the user on sign-out and restores them on the next sign-in", async () => {
+    const { emit, onUserEffect, seen } = await renderSignedIn();
+
+    emit("SIGNED_OUT", null);
+    expect(seen.user).toBeNull();
+    expect(seen.session).toBeNull();
+
+    emit("SIGNED_IN", sessionFor("again"));
+    expect(seen.user?.id).toBe(baseUser.id);
+    expect(onUserEffect).toHaveBeenCalledTimes(2);
   });
 });
