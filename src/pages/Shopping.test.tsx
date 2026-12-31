@@ -1,0 +1,135 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  clearCache,
+  ingredientService,
+  recipeService,
+  shoppingListService,
+} from "../lib/database";
+import { Shopping } from "./Shopping";
+
+const pantry = vi.hoisted(() => ({
+  applySavedIngredient: vi.fn(),
+  hasLoaded: true,
+  ingredients: [{ id: "i1", name: "Rice" }],
+  loading: false,
+  loadIngredients: vi.fn(),
+}));
+const user = vi.hoisted(() => ({ id: "user1" }));
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../contexts/PantryContext", () => ({ usePantry: () => pantry }));
+vi.mock("../contexts/AuthContext", () => ({ useAuth: () => ({ user }) }));
+vi.mock("../contexts/NotificationContext", () => ({
+  useNotification: () => ({ notify }),
+}));
+vi.mock("../lib/supabase", () => {
+  const channel = {
+    on: () => channel,
+    subscribe: () => channel,
+    unsubscribe: () => channel,
+  };
+  return { supabase: { channel: () => channel } };
+});
+
+const list = { id: "l1", user_id: "user1", name: "Weekly" };
+const listItem = {
+  id: "s1",
+  shopping_list_id: "l1",
+  name: "Milk",
+  quantity: 1,
+  unit: "l",
+  category: "Other",
+  is_purchased: false,
+};
+const savedMilk = { id: "i2", name: "Milk" };
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  clearCache();
+  Object.assign(pantry, { hasLoaded: true, loading: false });
+  vi.spyOn(shoppingListService, "getAllLists").mockResolvedValue([
+    list,
+  ] as never);
+  vi.spyOn(shoppingListService, "getListItems").mockResolvedValue([
+    listItem,
+  ] as never);
+  vi.spyOn(shoppingListService, "createFromRecipe").mockResolvedValue([]);
+  vi.spyOn(ingredientService, "getAll").mockResolvedValue([]);
+});
+
+const openModal = async () => {
+  render(<Shopping />);
+  await screen.findByText("Milk");
+  fireEvent.click(screen.getByRole("button", { name: /recipe/i }));
+};
+
+it("loads recipes only when the modal opens and keeps the search text", async () => {
+  let respond: (recipes: never) => void = vi.fn();
+  const response = new Promise<never>((resolve) => {
+    respond = resolve;
+  });
+  const getAll = vi.spyOn(recipeService, "getAll").mockReturnValue(response);
+  render(<Shopping />);
+  await screen.findByText("Milk");
+  expect(getAll).not.toHaveBeenCalled();
+  expect(ingredientService.getAll).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: /recipe/i }));
+  expect(screen.getByText("Loading recipes...")).toBeTruthy();
+  const search = screen.getByPlaceholderText("Search recipes...");
+  fireEvent.change(search, { target: { value: "pil" } });
+  respond([
+    { id: "r1", title: "Pilaf" },
+    { id: "r2", title: "Soup" },
+  ] as never);
+
+  fireEvent.click(await screen.findByText("Pilaf"));
+  expect(screen.queryByText("Soup")).toBeNull();
+  await waitFor(() =>
+    expect(shoppingListService.createFromRecipe).toHaveBeenCalledWith(
+      "l1",
+      "r1",
+      pantry.ingredients
+    )
+  );
+  expect(getAll).toHaveBeenCalledOnce();
+});
+
+it("shows a retry when recipes fail to load", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  vi.spyOn(recipeService, "getAll")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([{ id: "r1", title: "Pilaf" }] as never);
+  await openModal();
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+  expect(await screen.findByText("Pilaf")).toBeTruthy();
+});
+
+it("does not offer recipes while the pantry is unknown", async () => {
+  Object.assign(pantry, { hasLoaded: false, loading: false });
+  vi.spyOn(recipeService, "getAll").mockResolvedValue([
+    { id: "r1", title: "Pilaf" },
+  ] as never);
+  await openModal();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Pilaf")).toBeNull();
+  expect(pantry.loadIngredients).toHaveBeenCalledOnce();
+});
+
+it("passes a purchase on to the pantry context", async () => {
+  vi.spyOn(shoppingListService, "togglePurchased").mockResolvedValue({
+    ...listItem,
+    is_purchased: true,
+  } as never);
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockResolvedValue(
+    savedMilk as never
+  );
+  render(<Shopping />);
+  const card = (await screen.findByText("Milk")).closest('[class*="p-3"]');
+  fireEvent.click(card?.querySelector("button") as HTMLButtonElement);
+  await waitFor(() =>
+    expect(pantry.applySavedIngredient).toHaveBeenCalledWith(savedMilk)
+  );
+});

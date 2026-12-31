@@ -8,38 +8,13 @@ import {
   type Subscription,
   type SupabaseClient,
 } from "@supabase/supabase-js";
-import { z } from "zod";
-import { validateEnv } from "./validation";
-
-// Define environment schema that makes Supabase vars optional in test mode
-const createEnvSchema = (mode: string | undefined) => {
-  const isTestMode = mode === "test";
-
-  return z.object({
-    VITE_SUPABASE_URL: isTestMode
-      ? z.string().optional()
-      : z
-          .string()
-          .url(
-            "Invalid Supabase URL. Please set VITE_SUPABASE_URL in your .env file."
-          ),
-    VITE_SUPABASE_ANON_KEY: isTestMode
-      ? z.string().optional()
-      : z
-          .string()
-          .min(
-            1,
-            "Supabase anon key is required. Please set VITE_SUPABASE_ANON_KEY in your .env file."
-          ),
-    MODE: z.enum(["development", "production", "test"]).optional(),
-  });
-};
+import { validateSupabaseEnv } from "./env";
 
 // Get MODE first to determine validation requirements
 const mode = import.meta.env.MODE;
 
-// Validate environment variables with appropriate schema
-const env = validateEnv(createEnvSchema(mode), {
+// Validate environment variables (Supabase vars are optional in test mode)
+const env = validateSupabaseEnv({
   VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,
   VITE_SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY,
   MODE: mode,

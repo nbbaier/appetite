@@ -5,9 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 
 interface AddFromRecipeModalProps {
   availableRecipes: Recipe[];
+  error: boolean;
   loading: boolean;
   onAddFromRecipe: (recipeId: string) => void;
   onClose: () => void;
+  onRetry: () => void;
   visible: boolean;
 }
 
@@ -20,7 +22,9 @@ export const AddFromRecipeModal: React.FC<AddFromRecipeModalProps> = ({
   onClose,
   onAddFromRecipe,
   availableRecipes,
+  error,
   loading,
+  onRetry,
 }) => {
   const [search, setSearch] = useState("");
   const [visibleCount, setVisibleCount] = useState(10);
@@ -73,9 +77,22 @@ export const AddFromRecipeModal: React.FC<AddFromRecipeModalProps> = ({
             type="text"
             value={search}
           />
-          {loading ? (
-            <div className="py-8 text-center">Loading recipes...</div>
-          ) : (
+          {loading && (
+            <div className="py-8 text-center" role="status">
+              Loading recipes...
+            </div>
+          )}
+          {!loading && error && (
+            <div className="py-8 text-center" role="alert">
+              <p className="mb-4 text-red-700 text-sm">
+                Could not load your recipes and pantry.
+              </p>
+              <Button onClick={onRetry} variant="outline">
+                Try Again
+              </Button>
+            </div>
+          )}
+          {!(loading || error) && (
             <div className="space-y-2">
               {filteredRecipes.length === 0 ? (
                 <div className="py-8 text-center text-secondary-600">

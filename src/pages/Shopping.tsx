@@ -1,5 +1,4 @@
 import debounce from "lodash.debounce";
-import throttle from "lodash.throttle";
 import { ListPlus, Plus, ShoppingCart } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,23 +26,18 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
+import { usePantry } from "../contexts/PantryContext";
+import { useRecipePicker } from "../hooks/useRecipePicker";
+import { useTableChanges } from "../hooks/useTableChanges";
 
 import {
   clearCache,
   getFromCache,
-  ingredientService,
-  recipeService,
   setToCache,
   shoppingListService,
 } from "../lib/database";
 import { handleApiError, logError } from "../lib/errorUtils";
-import { supabase } from "../lib/supabase";
-import type {
-  Ingredient,
-  Recipe,
-  ShoppingList,
-  ShoppingListItem,
-} from "../types";
+import type { ShoppingList, ShoppingListItem } from "../types";
 
 const CATEGORIES = [
   "Produce",
@@ -90,8 +84,8 @@ export function Shopping() {
   const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
   const [selectedList, setSelectedList] = useState<ShoppingList | null>(null);
   const [listItems, setListItems] = useState<ShoppingListItem[]>([]);
-  const [userIngredients, setUserIngredients] = useState<Ingredient[]>([]);
-  const [availableRecipes, setAvailableRecipes] = useState<Recipe[]>([]);
+  const { ingredients: userIngredients, applySavedIngredient } = usePantry();
+  const recipePicker = useRecipePicker();
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -135,22 +129,6 @@ export function Shopping() {
         setToCache(`shoppingLists_${user.id}`, lists);
       }
       setShoppingLists(lists);
-
-      // Caching for ingredients
-      let ingredients = getFromCache<Ingredient[]>(`ingredients_${user.id}`);
-      if (!ingredients) {
-        ingredients = await ingredientService.getAll(user.id);
-        setToCache(`ingredients_${user.id}`, ingredients);
-      }
-      setUserIngredients(ingredients);
-
-      // Caching for recipes
-      let recipes = getFromCache<Recipe[]>("recipes_all");
-      if (!recipes) {
-        recipes = await recipeService.getAll();
-        setToCache("recipes_all", recipes);
-      }
-      setAvailableRecipes(recipes);
     } catch (error) {
       const message = handleApiError(error);
       setError(message);
@@ -161,10 +139,13 @@ export function Shopping() {
     }
   }, [notify, user]);
 
-  const throttledRefreshData = useMemo(
-    () => throttle(() => loadData(), 1000),
-    [loadData]
-  );
+  const openRecipeModal = () => {
+    setShowRecipeModal(true);
+    recipePicker.load();
+  };
+
+  // Stable: the modal resets its search whenever onClose changes
+  const closeRecipeModal = useCallback(() => setShowRecipeModal(false), []);
 
   const loadListItems = useCallback(async () => {
     if (!selectedList) {
@@ -201,60 +182,36 @@ export function Shopping() {
   useEffect(
     () => () => {
       debouncedSetSearchTerm.cancel();
-      throttledRefreshData.cancel();
     },
-    [debouncedSetSearchTerm, throttledRefreshData]
+    [debouncedSetSearchTerm]
   );
 
-  useEffect(() => {
+  // Leaves `loading` alone, so that the lists stay on screen.
+  const refreshLists = useCallback(async () => {
     if (!user) {
       return;
     }
-    // Real-time subscription for shopping_lists
-    const channel = supabase
-      .channel("shopping-lists-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "shopping_lists",
-          filter: `user_id=eq.${user.id}`,
-        },
-        (_payload) => {
-          throttledRefreshData();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [user, throttledRefreshData]);
-
-  useEffect(() => {
-    if (!selectedList) {
-      return;
+    try {
+      const lists = await shoppingListService.getAllLists(user.id);
+      setToCache(`shoppingLists_${user.id}`, lists);
+      setShoppingLists(lists);
+    } catch (error) {
+      logError(error, "Shopping.refreshLists");
     }
-    // Real-time subscription for shopping_list_items in the selected list
-    const channel = supabase
-      .channel(`shopping-list-items-changes-${selectedList.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "shopping_list_items",
-          filter: `shopping_list_id=eq.${selectedList.id}`,
-        },
-        (_payload) => {
-          loadListItems();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [selectedList, loadListItems]);
+  }, [user]);
+
+  useTableChanges({
+    table: "shopping_lists",
+    column: "user_id",
+    value: user?.id,
+    onChange: refreshLists,
+  });
+  useTableChanges({
+    table: "shopping_list_items",
+    column: "shopping_list_id",
+    value: selectedList?.id,
+    onChange: loadListItems,
+  });
 
   // Restore last selected list from localStorage on mount
   useEffect(() => {
@@ -418,14 +375,14 @@ export function Shopping() {
 
       // If item was just marked as purchased, add it to pantry
       if (!isPurchased && user) {
-        await shoppingListService.addToPantryFromShopping(
+        const saved = await shoppingListService.addToPantryFromShopping(
           user.id,
           updatedItem.name,
           updatedItem.quantity,
           updatedItem.unit,
           updatedItem.category
         );
-        clearCache(`ingredients_${user.id}`);
+        applySavedIngredient(saved);
       }
 
       await loadListItems();
@@ -611,7 +568,7 @@ export function Shopping() {
       {selectedList ? (
         <>
           <ListHeaderWithStats
-            onAddFromRecipe={() => setShowRecipeModal(true)}
+            onAddFromRecipe={openRecipeModal}
             onAddItem={() => setShowAddForm(true)}
             purchasedCount={purchasedCount}
             selectedList={selectedList}
@@ -654,7 +611,7 @@ export function Shopping() {
                     </Button>
                     <Button
                       className="text-sm sm:text-base"
-                      onClick={() => setShowRecipeModal(true)}
+                      onClick={openRecipeModal}
                       variant="outline"
                     >
                       Add from Recipe
@@ -720,10 +677,12 @@ export function Shopping() {
 
       {/* Add From Recipe Modal */}
       <AddFromRecipeModal
-        availableRecipes={availableRecipes}
-        loading={loading}
+        availableRecipes={recipePicker.recipes}
+        error={recipePicker.error}
+        loading={recipePicker.loading}
         onAddFromRecipe={addFromRecipe}
-        onClose={() => setShowRecipeModal(false)}
+        onClose={closeRecipeModal}
+        onRetry={recipePicker.load}
         visible={showRecipeModal}
       />
 

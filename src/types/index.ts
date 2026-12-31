@@ -24,7 +24,8 @@ export interface Recipe {
   servings: number;
   title: string;
   updated_at: string;
-  user_id: string;
+  // null for shared recipes
+  user_id: string | null;
 }
 
 export interface RecipeIngredient {

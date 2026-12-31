@@ -27,7 +27,19 @@ import {
   leftoverService,
   recipeService,
 } from "../lib/database";
+import { daysUntil } from "../lib/dates";
 import type { Ingredient, Leftover, Recipe } from "../types";
+
+const PANTRY_EXPIRY_DAYS = 7;
+const LEFTOVER_EXPIRY_DAYS = 3;
+const PANTRY_ITEMS_SHOWN = 5;
+const LEFTOVERS_SHOWN = 3;
+const RECIPES_SHOWN = 3;
+
+type CanCookState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; recipes: Recipe[]; total: number };
 
 export function Dashboard() {
   const { user } = useAuth();
@@ -35,16 +47,14 @@ export function Dashboard() {
     totalIngredients: 0,
     availableRecipes: 0,
     expiringSoon: 0,
-    canCookRecipes: 0,
     lowStockItems: 0,
     expiringLeftovers: 0,
     totalLeftovers: 0,
   });
   const [expiringSoonItems, setExpiringSoonItems] = useState<Ingredient[]>([]);
   const [lowStockItems, setLowStockItems] = useState<Ingredient[]>([]);
-  const [canCookRecipes, setCanCookRecipes] = useState<Recipe[]>([]);
   const [expiringLeftovers, setExpiringLeftovers] = useState<Leftover[]>([]);
-  const [_allLeftovers, setAllLeftovers] = useState<Leftover[]>([]);
+  const [canCook, setCanCook] = useState<CanCookState>({ status: "loading" });
   const [loading, setLoading] = useState(true);
 
   const loadDashboardData = useCallback(async () => {
@@ -55,39 +65,39 @@ export function Dashboard() {
     try {
       setLoading(true);
 
-      // Load ingredients, recipes, and leftovers
-      const [ingredients, recipes, expiringLeftoversData, allLeftoversData] =
-        await Promise.all([
-          ingredientService.getAll(user.id),
-          recipeService.getAll(),
-          leftoverService.getExpiringSoon(user.id, 3), // 3 days for leftovers
-          leftoverService.getAll(user.id), // All leftovers for total count
-        ]);
-
-      // Get expiring items
-      const expiring = await ingredientService.getExpiringSoon(user.id, 7);
-
-      // Get low stock items
-      const lowStock = await ingredientService.getLowStockItems(user.id);
-      // Get recipes that can be cooked
-      const ingredientNames = ingredients.map((ing) => ing.name);
-      const canCook = await recipeService.getCanCook(ingredientNames);
+      const [
+        totalIngredients,
+        availableRecipes,
+        totalLeftovers,
+        expiring,
+        lowStock,
+        leftoversExpiring,
+      ] = await Promise.all([
+        ingredientService.count(user.id),
+        recipeService.count(user.id),
+        leftoverService.count(user.id),
+        ingredientService.getExpiringSoon(user.id, {
+          days: PANTRY_EXPIRY_DAYS,
+          limit: PANTRY_ITEMS_SHOWN,
+        }),
+        ingredientService.getLowStockItems(user.id, PANTRY_ITEMS_SHOWN),
+        leftoverService.getExpiringSoon(user.id, {
+          days: LEFTOVER_EXPIRY_DAYS,
+          limit: LEFTOVERS_SHOWN,
+        }),
+      ]);
 
       setStats({
-        totalIngredients: ingredients.length,
-        availableRecipes: recipes.length,
-        expiringSoon: expiring.length,
-        canCookRecipes: canCook.length,
-        lowStockItems: lowStock.length,
-        expiringLeftovers: expiringLeftoversData.length,
-        totalLeftovers: allLeftoversData.length,
+        totalIngredients,
+        availableRecipes,
+        expiringSoon: expiring.total,
+        lowStockItems: lowStock.total,
+        expiringLeftovers: leftoversExpiring.total,
+        totalLeftovers,
       });
-
-      setExpiringSoonItems(expiring.slice(0, 5)); // Show top 5
-      setLowStockItems(lowStock.slice(0, 5)); // Show top 5
-      setCanCookRecipes(canCook.slice(0, 3)); // Show top 3
-      setExpiringLeftovers(expiringLeftoversData.slice(0, 3)); // Show top 3
-      setAllLeftovers(allLeftoversData);
+      setExpiringSoonItems(expiring.rows);
+      setLowStockItems(lowStock.rows);
+      setExpiringLeftovers(leftoversExpiring.rows);
     } catch (error) {
       console.error("Error loading dashboard data:", error);
     } finally {
@@ -95,19 +105,26 @@ export function Dashboard() {
     }
   }, [user]);
 
+  // Loaded separately: matching a large pantry is the slowest query, and its
+  // failure should only affect the can-cook card.
+  const loadCanCook = useCallback(async () => {
+    try {
+      setCanCook({ status: "loading" });
+      const { rows, total } =
+        await recipeService.getCanCookSummary(RECIPES_SHOWN);
+      setCanCook({ status: "ready", recipes: rows, total });
+    } catch (error) {
+      console.error("Error loading recipes you can cook:", error);
+      setCanCook({ status: "error" });
+    }
+  }, []);
+
   useEffect(() => {
     if (user) {
       loadDashboardData();
+      loadCanCook();
     }
-  }, [user, loadDashboardData]);
-
-  const getDaysUntilExpiration = (expirationDate: string) => {
-    const expDate = new Date(expirationDate);
-    const today = new Date();
-    const diffTime = expDate.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
-  };
+  }, [user, loadDashboardData, loadCanCook]);
 
   if (loading) {
     return (
@@ -162,9 +179,7 @@ export function Dashboard() {
 
                 <div className="space-y-2">
                   {expiringLeftovers.map((leftover) => {
-                    const daysLeft = getDaysUntilExpiration(
-                      leftover.expiration_date ?? ""
-                    );
+                    const daysLeft = daysUntil(leftover.expiration_date ?? "");
                     return (
                       <div
                         className="flex items-center justify-between text-sm"
@@ -244,7 +259,7 @@ export function Dashboard() {
                   Can Cook
                 </p>
                 <p className="font-bold text-lg text-secondary-900 sm:text-2xl">
-                  {stats.canCookRecipes}
+                  {canCook.status === "ready" ? canCook.total : "–"}
                 </p>
               </div>
             </div>
@@ -366,9 +381,27 @@ export function Dashboard() {
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-0">
-            {canCookRecipes.length > 0 ? (
+            {canCook.status === "loading" && (
+              <div className="flex justify-center py-12">
+                <div className="h-8 w-8 animate-spin rounded-full border-primary border-b-2" />
+              </div>
+            )}
+            {canCook.status === "error" && (
+              <div className="py-6 text-center">
+                <BookOpen className="mx-auto mb-3 h-10 w-10 text-secondary-400 sm:h-12 sm:w-12" />
+                <p className="mb-4 text-secondary-600 text-sm sm:text-base">
+                  Couldn't check which recipes you can cook right now.
+                </p>
+                <Link to="/recipes">
+                  <Button className="text-sm sm:text-base">
+                    View All Recipes
+                  </Button>
+                </Link>
+              </div>
+            )}
+            {canCook.status === "ready" && canCook.recipes.length > 0 && (
               <div className="space-y-3">
-                {canCookRecipes.map((recipe) => (
+                {canCook.recipes.map((recipe) => (
                   <div
                     className="flex items-center space-x-3 rounded-lg bg-secondary-50 p-3"
                     key={recipe.id}
@@ -400,7 +433,8 @@ export function Dashboard() {
                   </Button>
                 </Link>
               </div>
-            ) : (
+            )}
+            {canCook.status === "ready" && canCook.recipes.length === 0 && (
               <div className="py-6 text-center">
                 <BookOpen className="mx-auto mb-3 h-10 w-10 text-secondary-400 sm:h-12 sm:w-12" />
                 <p className="mb-4 text-secondary-600 text-sm sm:text-base">
@@ -436,9 +470,7 @@ export function Dashboard() {
             {expiringSoonItems.length > 0 ? (
               <div className="space-y-3">
                 {expiringSoonItems.map((item) => {
-                  const daysLeft = getDaysUntilExpiration(
-                    item.expiration_date ?? ""
-                  );
+                  const daysLeft = daysUntil(item.expiration_date ?? "");
                   return (
                     <div
                       className="flex items-center justify-between rounded-lg border border-orange-200 bg-orange-50 p-3"
