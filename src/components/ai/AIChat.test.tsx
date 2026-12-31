@@ -11,9 +11,14 @@ import {
 import type { ChatMessage, Conversation } from "../../types";
 import AIChatWithProvider from "./AIChat";
 
-const { renderedMessages, useAuth } = vi.hoisted(() => {
+const { pantry, renderedMessages, useAuth } = vi.hoisted(() => {
   const user = { id: "user-1" };
   return {
+    pantry: {
+      hasLoaded: true,
+      ingredients: [] as { name: string }[],
+      loading: false,
+    },
     renderedMessages: [] as string[],
     useAuth: vi.fn(() => ({ user })),
   };
@@ -24,10 +29,9 @@ vi.mock("../../contexts/NotificationContext", () => {
   const notify = vi.fn();
   return { useNotification: () => ({ notify }) };
 });
-vi.mock("../../contexts/PantryContext", () => {
-  const ingredients: never[] = [];
-  return { usePantry: () => ({ ingredients }) };
-});
+vi.mock("../../contexts/PantryContext", () => ({
+  usePantry: () => ({ ...pantry }),
+}));
 vi.mock("../../lib/database", () => ({
   chatMessageService: { create: vi.fn(), getAll: vi.fn() },
   conversationService: { create: vi.fn(), getAll: vi.fn() },
@@ -77,7 +81,7 @@ const lastRequestMessages = () =>
 
 async function renderChat(messages = history) {
   vi.mocked(chatMessageService.getAll).mockResolvedValue(messages);
-  render(<AIChatWithProvider />);
+  const { rerender } = render(<AIChatWithProvider />);
   await screen.findByRole("button", { name: /Lunches/ });
   await waitFor(() =>
     expect(screen.queryByText(/I'm your AI cooking assistant/)).toBeNull()
@@ -85,10 +89,19 @@ async function renderChat(messages = history) {
   if (messages.length > 0) {
     await screen.findByText(messages[0].content);
   }
+  return () => rerender(<AIChatWithProvider />);
 }
 
 beforeEach(() => {
+  Object.assign(pantry, { hasLoaded: true, ingredients: [], loading: false });
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      disconnect = vi.fn();
+      observe = vi.fn();
+    }
+  );
   fetchMock.mockImplementation(async () => reply({ message: "Try soup" }));
   vi.mocked(conversationService.getAll).mockResolvedValue(conversations);
   vi.mocked(userPreferencesService.getPreferences).mockResolvedValue(null);
@@ -210,4 +223,35 @@ it("does not download recipes or the pantry on load", async () => {
   expect(userPreferencesService.getPreferences).toHaveBeenCalledWith("user-1");
   expect(recipeService.getAll).not.toHaveBeenCalled();
   expect(ingredientService.getAll).not.toHaveBeenCalled();
+});
+
+it("holds an early message until the pantry has loaded", async () => {
+  Object.assign(pantry, { hasLoaded: false, loading: true });
+  const rerenderChat = await renderChat();
+  type("What can I cook?");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(sentTexts()).toEqual(["What can I cook?"]));
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  Object.assign(pantry, {
+    hasLoaded: true,
+    ingredients: [{ name: "Rice" }],
+    loading: false,
+  });
+  rerenderChat();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+  expect(body.userIngredients).toEqual(["Rice"]);
+});
+
+it("still sends when the pantry could not be loaded", async () => {
+  Object.assign(pantry, { hasLoaded: false, loading: true });
+  const rerenderChat = await renderChat();
+  type("Soup?");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(sentTexts()).toEqual(["Soup?"]));
+
+  pantry.loading = false;
+  rerenderChat();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
 });

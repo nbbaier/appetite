@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ingredientService } from "../lib/database";
 import { PantryProvider, usePantry } from "./PantryContext";
@@ -12,11 +12,12 @@ vi.mock("./AuthContext", () => ({
 vi.mock("../lib/database", () => {
   const getAll = vi.fn().mockResolvedValue([{ id: "i1", name: "Flour" }]);
   const create = vi.fn().mockResolvedValue(undefined);
+  const createMany = vi.fn().mockResolvedValue([]);
   const update = vi.fn().mockResolvedValue(undefined);
   const del = vi.fn().mockResolvedValue(undefined);
   return {
-    ingredientService: { getAll, create, update, delete: del },
-    __mocks: { getAll, create, update, del },
+    ingredientService: { getAll, create, createMany, update, delete: del },
+    __mocks: { getAll, create, createMany, update, del },
   };
 });
 
@@ -142,9 +143,15 @@ describe("PantryContext", () => {
     // Add Batch
     screen.getByText("Add Batch").click();
     await waitFor(() => {
-      expect(ingredientService.create).toHaveBeenCalledTimes(3); // one from add + two in batch
+      expect(ingredientService.createMany).toHaveBeenCalledTimes(1); // one call for both rows
       expect(ingredientService.getAll).toHaveBeenCalledTimes(3); // initial + add + batch
     });
+
+    expect(ingredientService.createMany).toHaveBeenCalledWith([
+      expect.objectContaining({ name: "Rice" }),
+      expect.objectContaining({ name: "Beans" }),
+    ]);
+    expect(ingredientService.create).toHaveBeenCalledTimes(1); // only the single add
 
     // Update
     screen.getByText("Update").click();
@@ -160,5 +167,28 @@ describe("PantryContext", () => {
       expect(ingredientService.delete).toHaveBeenCalledWith("i1");
       expect(ingredientService.getAll).toHaveBeenCalledTimes(5);
     });
+  });
+
+  it("rejects a failed batch add and does not reload", async () => {
+    const { result } = renderHook(() => usePantry(), {
+      wrapper: PantryProvider,
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.mocked(ingredientService.createMany).mockRejectedValueOnce(
+      new Error("insert failed")
+    );
+
+    await expect(
+      result.current.addIngredients([
+        {
+          name: "Rice",
+          user_id: "user1",
+          quantity: 2,
+          unit: "kg",
+          category: "Grains",
+        },
+      ])
+    ).rejects.toThrow("insert failed");
+    expect(ingredientService.getAll).toHaveBeenCalledTimes(1); // initial load only
   });
 });

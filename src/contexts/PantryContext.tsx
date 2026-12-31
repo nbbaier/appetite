@@ -122,16 +122,10 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user || ingredientsToCreate.length === 0) {
         return;
       }
-      try {
-        await Promise.all(
-          ingredientsToCreate.map((ingredient) =>
-            ingredientService.create(ingredient)
-          )
-        );
-        await loadIngredients();
-      } catch (error) {
-        console.error("Error adding ingredients:", error);
-      }
+      // All or nothing: let a failure reach the caller, because it means that
+      // none of the ingredients were saved.
+      await ingredientService.createMany(ingredientsToCreate);
+      await loadIngredients();
     },
     [user, loadIngredients]
   );

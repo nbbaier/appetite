@@ -11,6 +11,7 @@ import type {
   UserPreferences,
   UserProfile,
 } from "../types";
+import { calendarDateFromToday } from "./dates";
 import { handleApiError, logError } from "./errorUtils";
 import { supabase } from "./supabase";
 import {
@@ -110,6 +111,34 @@ export const ingredientService = {
     return validateOrThrow(ingredientSchema, data);
   },
 
+  /**
+   * Inserts all ingredients in one statement, so the batch is all or nothing:
+   * if any row is invalid or rejected, none are saved.
+   */
+  async createMany(
+    ingredients: Omit<Ingredient, "id" | "created_at" | "updated_at">[]
+  ): Promise<Ingredient[]> {
+    const validatedInputs = validateArrayOrThrow(
+      ingredientInsertSchema,
+      ingredients
+    );
+
+    // A bulk insert writes the union of all rows' columns. Without
+    // defaultToNull: false, a row lacking a column that another row sets would
+    // get null instead of the column default.
+    const { data, error } = await supabase
+      .from("ingredients")
+      .insert(validatedInputs, { defaultToNull: false })
+      .select();
+
+    if (error) {
+      throw error;
+    }
+
+    // Validate output data
+    return validateArrayOrThrow(ingredientSchema, data || []);
+  },
+
   async update(id: string, updates: Partial<Ingredient>): Promise<Ingredient> {
     // Validate input data
     const validatedUpdates = validateOrThrow(ingredientUpdateSchema, updates);
@@ -138,15 +167,12 @@ export const ingredientService = {
   },
 
   async getExpiringSoon(userId: string, days = 7): Promise<Ingredient[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("ingredients")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -796,15 +822,12 @@ export const leftoverService = {
   },
 
   async getExpiringSoon(userId: string, days = 3): Promise<Leftover[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("leftovers")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -823,15 +846,12 @@ export const leftoverService = {
     unit = "portions",
     notes?: string
   ): Promise<Leftover> {
-    const expirationDate = new Date();
-    expirationDate.setDate(expirationDate.getDate() + 3); // Default 3 days for leftovers
-
     return await this.create({
       user_id: userId,
       name: `${recipeName} (Leftovers)`,
       quantity,
       unit,
-      expiration_date: expirationDate.toISOString().split("T")[0],
+      expiration_date: calendarDateFromToday(3), // Default 3 days for leftovers
       source_recipe_id: recipeId,
       notes: notes || "Created from recipe",
     });
@@ -932,6 +952,9 @@ export const userPreferencesService = {
       if (error) {
         throw error;
       }
+      if (!data) {
+        return null;
+      }
       return validateOrThrow(userPreferencesSchema, data);
     } catch (error: unknown) {
       if (
@@ -976,7 +999,9 @@ export const userPreferencesService = {
 
     const { data, error } = await supabase
       .from("user_preferences")
-      .upsert(dataToUpsert)
+      // The row is unique per user. Without this, upsert matches on the primary
+      // key, which is not sent, and always tries to insert a second row.
+      .upsert(dataToUpsert, { onConflict: "user_id" })
       .select()
       .single();
 
