@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   bookmarkService,
@@ -48,6 +49,8 @@ const match = (id: string): RecipeMatchResult => ({
   missing_ingredients: [],
 });
 
+const showSuccess = vi.spyOn(toast, "success");
+const showError = vi.spyOn(toast, "error");
 const getAll = vi.spyOn(recipeService, "getAll");
 const getMatches = vi.spyOn(recipeService, "getRecipeMatchesForPantry");
 
@@ -62,6 +65,7 @@ beforeEach(() => {
   vi.spyOn(recipeService, "delete").mockResolvedValue(true);
   vi.spyOn(bookmarkService, "getUserBookmarks").mockResolvedValue([]);
   vi.spyOn(shoppingListService, "getAllLists").mockResolvedValue([]);
+  vi.spyOn(console, "error").mockReturnValue(undefined);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -126,4 +130,73 @@ it("ignores matches that were requested before a delete", async () => {
   await screen.findByText("2 recipes");
   await act(async () => respond([match("a")]));
   expect(screen.getByText("2 recipes")).toBeTruthy();
+});
+
+it("keeps the form as typed when a save fails, and saves on retry", async () => {
+  let fail: (error: Error) => void = vi.fn();
+  const create = vi.spyOn(recipeService, "create").mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    })
+  );
+  create.mockClear();
+  render(<Recipes />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add Recipe/ }));
+  const title = screen.getByLabelText<HTMLInputElement>("Title");
+  fireEvent.change(title, { target: { value: "Soup" } });
+  fireEvent.change(screen.getByLabelText("Description"), {
+    target: { value: "Tasty" },
+  });
+  fireEvent.submit(title);
+  fireEvent.submit(title);
+  fireEvent.keyDown(window, { key: "Escape" });
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Saving...",
+  });
+  expect(button.disabled).toBe(true);
+
+  await act(async () => fail(new TypeError("Failed to fetch")));
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(showError).toHaveBeenCalledOnce();
+  expect(showError).toHaveBeenCalledWith("Could not add the recipe", {
+    description:
+      "Could not reach the server. Check your connection and try again.",
+  });
+  expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Soup");
+
+  create.mockResolvedValueOnce(recipe("c"));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await screen.findByText("Recipe c");
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(showError).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["fails", () => Promise.reject(new Error("offline"))],
+  ["removes no row", () => Promise.resolve(false)],
+])("keeps the recipe open when a delete %s", async (_case, respond) => {
+  vi.spyOn(recipeService, "delete").mockImplementationOnce(respond);
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Recipe" }));
+
+  await waitFor(() => expect(showError).toHaveBeenCalledOnce());
+  expect(showSuccess).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Recipe" }));
+  await waitFor(() => expect(showSuccess).toHaveBeenCalledOnce());
+  expect(screen.queryByText("Recipe a")).toBeNull();
+  expect(showError).toHaveBeenCalledOnce();
+});
+
+it("reports a failed bookmark once", async () => {
+  vi.spyOn(bookmarkService, "addBookmark").mockRejectedValue(
+    new Error("offline")
+  );
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add to bookmarks" })
+  );
+  await waitFor(() => expect(showError).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "Add to bookmarks" })).toBeTruthy();
 });

@@ -28,6 +28,7 @@ interface RecipeDetailModalProps {
   createLeftoverFromRecipe: () => void;
   creatingLeftover: boolean;
   currentUserId?: string;
+  deleting?: boolean;
   getMissingIngredients: () => RecipeIngredient[];
   ingredients: RecipeIngredient[];
   instructions: RecipeInstruction[];
@@ -62,6 +63,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
   setShowCreateLeftoverModal,
   getMissingIngredients,
   currentUserId,
+  deleting = false,
   onDelete,
 }) => {
   React.useEffect(() => {
@@ -324,10 +326,11 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
             <div className="flex justify-end border-t bg-red-50 p-4">
               <Button
                 className="w-full sm:w-auto"
+                disabled={deleting}
                 onClick={onDelete}
                 variant="destructive"
               >
-                Delete Recipe
+                {deleting ? "Deleting..." : "Delete Recipe"}
               </Button>
             </div>
           )}

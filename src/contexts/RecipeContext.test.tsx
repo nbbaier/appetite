@@ -305,23 +305,26 @@ describe("RecipeContext", () => {
     expect(screen.getByTestId("selected").textContent).toBe("id2");
   });
 
-  it("handles error in addRecipe", async () => {
+  it("passes an error in addRecipe on to the caller", async () => {
     recipeService.create.mockRejectedValueOnce(new Error("fail"));
+    const onError = vi.fn();
     function AddRecipeTest() {
       const ctx = useRecipe();
       return (
         <button
           onClick={() =>
-            ctx.addRecipe({
-              title: "R",
-              description: "",
-              user_id: "user1",
-              image_url: "",
-              prep_time: 0,
-              cook_time: 0,
-              servings: 1,
-              difficulty: "Easy",
-            })
+            ctx
+              .addRecipe({
+                title: "R",
+                description: "",
+                user_id: "user1",
+                image_url: "",
+                prep_time: 0,
+                cook_time: 0,
+                servings: 1,
+                difficulty: "Easy",
+              })
+              .catch(onError)
           }
           type="button"
         >
@@ -340,5 +343,6 @@ describe("RecipeContext", () => {
       screen.getByText("Add").click();
     });
     expect(recipeService.create).toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(new Error("fail"));
   });
 });

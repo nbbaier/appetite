@@ -42,6 +42,11 @@ const PAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   "/shopping": loadShopping,
 };
 
+// Keeps notifications below the top bar (h-14, sm:h-16), so that its buttons can
+// be used. Sonner uses the mobile offset up to 600 px and the other one above.
+const TOAST_OFFSET = { top: 76 };
+const TOAST_MOBILE_OFFSET = { top: 68 };
+
 const ProtectedLayout = lazy(() => {
   // The page only renders once the layout has loaded. Start both downloads now
   // so the page chunk does not wait for the layout chunk. Other paths (such as
@@ -101,7 +106,12 @@ function App() {
     <AuthProvider>
       <NotificationProvider>
         <Router>
-          <Toaster position="top-right" richColors />
+          <Toaster
+            mobileOffset={TOAST_MOBILE_OFFSET}
+            offset={TOAST_OFFSET}
+            position="top-right"
+            richColors
+          />
           <Suspense fallback={<LoadingScreen />}>
             <AppRoutes />
           </Suspense>
