@@ -143,9 +143,6 @@ export function Settings() {
   };
 
   const savePreferences = async () => {
-    if (!settings) {
-      return;
-    }
     try {
       setSaving(true);
       await updateSettings(preferencesForm);
