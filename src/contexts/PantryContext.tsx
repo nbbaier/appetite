@@ -7,8 +7,8 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useTableChanges } from "../hooks/useTableChanges";
 import { ingredientService } from "../lib/database";
-import { supabase } from "../lib/supabase";
 import type { Ingredient } from "../types";
 import { useAuth } from "./AuthContext";
 
@@ -36,20 +36,26 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadIngredients = useCallback(async () => {
+  // Leaves `loading` alone, so that the list stays on screen.
+  const refreshIngredients = useCallback(async () => {
     if (!user) {
       return;
     }
     try {
-      setLoading(true);
-      const data = await ingredientService.getAll(user.id);
-      setIngredients(data);
+      setIngredients(await ingredientService.getAll(user.id));
     } catch (error) {
       console.error("Error loading ingredients:", error);
-    } finally {
-      setLoading(false);
     }
   }, [user]);
+
+  const loadIngredients = useCallback(async () => {
+    if (!user) {
+      return;
+    }
+    setLoading(true);
+    await refreshIngredients();
+    setLoading(false);
+  }, [user, refreshIngredients]);
 
   const addIngredient = useCallback(
     async (
@@ -122,31 +128,12 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [user, loadIngredients]);
 
-  useEffect(() => {
-    if (!user) {
-      return;
-    }
-    // Subscribe to real-time changes for the user's ingredients
-    const channel = supabase
-      .channel("ingredients-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "ingredients",
-          filter: `user_id=eq.${user.id}`,
-        },
-        (_payload) => {
-          // Reload ingredients on any change
-          loadIngredients();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [user, loadIngredients]);
+  useTableChanges({
+    table: "ingredients",
+    column: "user_id",
+    value: user?.id,
+    onChange: refreshIngredients,
+  });
 
   const contextValue = useMemo(
     () => ({
