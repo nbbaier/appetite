@@ -1,4 +1,5 @@
 import type { Ingredient, Leftover } from "../types";
+import { daysUntil } from "./dates";
 
 const DEFAULT_NOTIFICATION_COOLDOWN_MS = 1000 * 60 * 60 * 6;
 const notificationCooldownCache = new Map<string, number>();
@@ -74,8 +75,6 @@ export function checkExpiringItems({
   notificationCooldownMs = DEFAULT_NOTIFICATION_COOLDOWN_MS,
   onNotify,
 }: NotificationServiceOptions) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
   const crit = typeof criticalDays === "number" ? criticalDays : 3;
   const warn = typeof warningDays === "number" ? warningDays : 7;
 
@@ -91,10 +90,7 @@ export function checkExpiringItems({
         continue;
       }
 
-      const expDate = new Date(expirationDate);
-      expDate.setHours(0, 0, 0, 0);
-      const diffTime = expDate.getTime() - today.getTime();
-      const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      const daysLeft = daysUntil(expirationDate);
       let notificationType: NotificationType | null = null;
       let message = "";
       if (daysLeft < 0) {

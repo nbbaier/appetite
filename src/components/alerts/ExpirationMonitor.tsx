@@ -3,6 +3,7 @@
 import React from "react";
 import { AlertTriangle, Calendar, Clock } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { daysUntil } from "../../lib/dates";
 import type { Ingredient } from "../../types";
 import { useSettings } from "../../contexts/SettingsContext";
 import { Badge } from "../ui/badge";
@@ -42,8 +43,6 @@ function ExpirationMonitorRaw({
   });
 
   const categorizeByExpiration = useCallback(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
     const newGroups: ExpirationGroup = {
       expired: [],
       critical: [],
@@ -51,10 +50,7 @@ function ExpirationMonitorRaw({
       upcoming: [],
     };
     for (const ingredient of ingredients.filter(hasExpirationDate)) {
-      const expDate = new Date(ingredient.expiration_date);
-      expDate.setHours(0, 0, 0, 0);
-      const diffTime = expDate.getTime() - today.getTime();
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      const diffDays = daysUntil(ingredient.expiration_date);
       if (diffDays < 0) {
         newGroups.expired.push(ingredient);
       } else if (diffDays <= criticalDays) {
@@ -78,15 +74,6 @@ function ExpirationMonitorRaw({
   useEffect(() => {
     categorizeByExpiration();
   }, [categorizeByExpiration]);
-
-  const getDaysUntilExpiration = (expirationDate: string) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const expDate = new Date(expirationDate);
-    expDate.setHours(0, 0, 0, 0);
-    const diffTime = expDate.getTime() - today.getTime();
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-  };
 
   const formatExpirationText = (days: number) => {
     if (days < 0) {
@@ -158,7 +145,7 @@ function ExpirationMonitorRaw({
                   <div className="ml-2 shrink-0 text-right">
                     <span className="font-medium text-red-600 text-xs">
                       {formatExpirationText(
-                        getDaysUntilExpiration(item.expiration_date ?? "")
+                        daysUntil(item.expiration_date ?? "")
                       )}
                     </span>
                   </div>
@@ -190,7 +177,7 @@ function ExpirationMonitorRaw({
                   <div className="ml-2 shrink-0 text-right">
                     <span className="font-medium text-red-600 text-xs">
                       {formatExpirationText(
-                        getDaysUntilExpiration(item.expiration_date ?? "")
+                        daysUntil(item.expiration_date ?? "")
                       )}
                     </span>
                   </div>
@@ -222,7 +209,7 @@ function ExpirationMonitorRaw({
                   <div className="ml-2 shrink-0 text-right">
                     <span className="font-medium text-orange-600 text-xs">
                       {formatExpirationText(
-                        getDaysUntilExpiration(item.expiration_date ?? "")
+                        daysUntil(item.expiration_date ?? "")
                       )}
                     </span>
                   </div>
@@ -257,7 +244,7 @@ function ExpirationMonitorRaw({
                   <div className="ml-2 shrink-0 text-right">
                     <span className="font-medium text-blue-600 text-xs">
                       {formatExpirationText(
-                        getDaysUntilExpiration(item.expiration_date ?? "")
+                        daysUntil(item.expiration_date ?? "")
                       )}
                     </span>
                   </div>
