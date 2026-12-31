@@ -8,9 +8,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTableChanges } from "../hooks/useTableChanges";
 import { ingredientService } from "../lib/database";
 import { logError } from "../lib/errorUtils";
-import { supabase } from "../lib/supabase";
 import type { Ingredient } from "../types";
 import { useAuth } from "./AuthContext";
 
@@ -47,7 +47,9 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   const appliedLoadRef = useRef(0);
   const pendingLoadsRef = useRef(0);
 
-  const loadIngredients = useCallback(async () => {
+  // Never turns `loading` on, so that the list stays on screen. The newest load
+  // turns it off.
+  const refreshIngredients = useCallback(async () => {
     if (!user) {
       return;
     }
@@ -55,7 +57,6 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     const loadId = latestLoadRef.current;
     pendingLoadsRef.current += 1;
     try {
-      setLoading(true);
       const data = await ingredientService.getAll(user.id);
       if (loadId > appliedLoadRef.current) {
         appliedLoadRef.current = loadId;
@@ -79,6 +80,14 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [user]);
 
+  const loadIngredients = useCallback(async () => {
+    if (!user) {
+      return;
+    }
+    setLoading(true);
+    await refreshIngredients();
+  }, [user, refreshIngredients]);
+
   const applySavedIngredient = useCallback(
     (saved: Ingredient) => {
       setIngredients((current) =>
@@ -89,10 +98,10 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (pendingLoadsRef.current > 0) {
         // A pending load may have read the table before this write: drop it, reload.
         appliedLoadRef.current = latestLoadRef.current;
-        loadIngredients();
+        refreshIngredients();
       }
     },
-    [loadIngredients]
+    [refreshIngredients]
   );
 
   const addIngredient = useCallback(
@@ -166,31 +175,12 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [user, loadIngredients]);
 
-  useEffect(() => {
-    if (!user) {
-      return;
-    }
-    // Subscribe to real-time changes for the user's ingredients
-    const channel = supabase
-      .channel("ingredients-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "ingredients",
-          filter: `user_id=eq.${user.id}`,
-        },
-        (_payload) => {
-          // Reload ingredients on any change
-          loadIngredients();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [user, loadIngredients]);
+  useTableChanges({
+    table: "ingredients",
+    column: "user_id",
+    value: user?.id,
+    onChange: refreshIngredients,
+  });
 
   const contextValue = useMemo(
     () => ({
