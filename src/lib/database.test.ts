@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ingredientService } from "./database";
+import {
+  clearCache,
+  getFromCache,
+  ingredientService,
+  recipeService,
+  startCacheLoad,
+} from "./database";
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn<typeof fetch>() }));
 
@@ -70,5 +76,46 @@ describe("ingredientService.createMany", () => {
     await expect(
       ingredientService.createMany([rice, beans])
     ).rejects.toMatchObject({ message: "row rejected" });
+  });
+});
+
+describe("startCacheLoad", () => {
+  const KEY = "test-key";
+
+  beforeEach(() => {
+    clearCache();
+  });
+
+  it("stores the result of an undisturbed load", () => {
+    expect(startCacheLoad<string>(KEY)("fresh")).toBe(true);
+    expect(getFromCache(KEY)).toBe("fresh");
+  });
+
+  it("drops a load that started before the key or the cache was cleared", () => {
+    for (const clear of [() => clearCache(KEY), () => clearCache()]) {
+      const store = startCacheLoad<string>(KEY);
+      clear();
+      expect(store("stale")).toBe(false);
+      expect(getFromCache(KEY)).toBeUndefined();
+    }
+  });
+
+  it("drops an older load that finishes after a newer one", () => {
+    const storeOld = startCacheLoad<string>(KEY);
+    const storeNew = startCacheLoad<string>(KEY);
+    expect(storeNew("new")).toBe(true);
+    expect(storeOld("old")).toBe(false);
+    expect(getFromCache(KEY)).toBe("new");
+  });
+});
+
+describe("recipeService.delete", () => {
+  it.each([
+    [[{ id: USER_ID }], true],
+    [[], false],
+  ])("reports whether a row was deleted: %j", async (rows, expected) => {
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(Response.json(rows));
+    expect(await recipeService.delete(USER_ID)).toBe(expected);
   });
 });
