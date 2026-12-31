@@ -32,6 +32,7 @@ import {
   recipeService,
   setToCache,
   shoppingListService,
+  startCacheLoad,
 } from "../lib/database";
 import type { Recipe, ShoppingList } from "../types";
 
@@ -115,6 +116,11 @@ function RecipeContent() {
     debounce((value: string) => setSearchTerm(value), 300)
   ).current;
 
+  // The matches are always loaded with the initial filter values.
+  const matchesCacheKey = useRef(
+    `canCookMatches_${user?.id}_${minMatch}_${maxMissing}_${itemsToShow}`
+  ).current;
+
   const loadData = useCallback(
     throttle(async () => {
       if (!user) {
@@ -131,16 +137,18 @@ function RecipeContent() {
         }
         setUserShoppingLists(shoppingListsData);
         // Caching for canCookMatches (pagination-aware)
-        const cacheKey = `canCookMatches_${user.id}_${minMatch}_${maxMissing}_${itemsToShow}`;
-        let matches = getFromCache<RecipeMatchResult[]>(cacheKey);
+        let matches = getFromCache<RecipeMatchResult[]>(matchesCacheKey);
         if (!matches) {
+          const store = startCacheLoad<RecipeMatchResult[]>(matchesCacheKey);
           matches = await recipeService.getRecipeMatchesForPantry(user.id, {
             minMatchPercentage: minMatch,
             maxMissingIngredients: maxMissing,
             limit: itemsToShow,
             offset: 0,
           });
-          setToCache(cacheKey, matches);
+          if (!store(matches)) {
+            return; // A newer load is on its way.
+          }
         }
         setCanCookMatches(matches);
       } catch (error) {
@@ -154,6 +162,13 @@ function RecipeContent() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Matches come from ingredients, which recipe edits here never change. So only
+  // a delete or a new title can affect them, through the 12 that are listed.
+  const reloadMatches = useCallback(() => {
+    clearCache(matchesCacheKey);
+    loadData();
+  }, [matchesCacheKey, loadData]);
 
   const checkIngredientAvailability = (ingredientName: string) =>
     userIngredients.some(
@@ -214,29 +229,20 @@ function RecipeContent() {
           ...formState,
           difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
         });
+        if (formState.title !== editingRecipe.title) {
+          reloadMatches();
+        }
       } else {
         await addRecipe({
           ...formState,
           difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
         });
       }
-      clearCache(`recipes_${user?.id}`);
-      clearCache(
-        `canCookMatches_${user?.id}_${minMatch}_${maxMissing}_${itemsToShow}`
-      );
+      clearCache(`recipes_all_${user?.id}`);
       setShowRecipeForm(false);
       setEditingRecipe(null);
     },
-    [
-      editingRecipe,
-      updateRecipe,
-      addRecipe,
-      formState,
-      user,
-      minMatch,
-      maxMissing,
-      itemsToShow,
-    ]
+    [editingRecipe, updateRecipe, addRecipe, formState, user, reloadMatches]
   );
 
   const addMissingToShoppingList = useCallback(async () => {
@@ -416,12 +422,27 @@ function RecipeContent() {
     }
     try {
       await deleteRecipe(selectedRecipe.id);
+      clearCache(`recipes_all_${user?.id}`);
+      const matches = getFromCache<RecipeMatchResult[]>(matchesCacheKey);
+      if (
+        !matches ||
+        matches.some((match) => match.recipe_id === selectedRecipe.id)
+      ) {
+        reloadMatches();
+      }
       toast.success("Recipe deleted successfully.");
       setSelectedRecipe(null);
     } catch {
       toast.error("Failed to delete recipe. Please try again.");
     }
-  }, [selectedRecipe, deleteRecipe, setSelectedRecipe]);
+  }, [
+    selectedRecipe,
+    deleteRecipe,
+    setSelectedRecipe,
+    user,
+    matchesCacheKey,
+    reloadMatches,
+  ]);
 
   if (loading) {
     return (
