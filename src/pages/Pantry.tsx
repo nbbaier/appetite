@@ -46,6 +46,7 @@ import { usePantry } from "../contexts/PantryContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
 import { clearCache } from "../lib/database";
+import { daysUntil, parseCalendarDate } from "../lib/dates";
 import { handleApiError, logError } from "../lib/errorUtils";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Ingredient } from "../types";
@@ -380,20 +381,15 @@ export function Pantry() {
     if (!expirationDate) {
       return false;
     }
-    const expDate = new Date(expirationDate);
-    const today = new Date();
-    const diffTime = expDate.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays <= 7 && diffDays >= 0;
+    const days = daysUntil(expirationDate);
+    return days <= 7 && days >= 0;
   };
 
   const isExpired = (expirationDate: string | undefined) => {
     if (!expirationDate) {
       return false;
     }
-    const expDate = new Date(expirationDate);
-    const today = new Date();
-    return expDate < today;
+    return daysUntil(expirationDate) < 0;
   };
 
   const expirationBorderClass = (expirationDate: string | undefined) => {
@@ -1089,7 +1085,7 @@ export function Pantry() {
                     <Calendar className="size-3 flex-shrink-0" />
                     <span className="truncate">
                       Expires:{" "}
-                      {new Date(
+                      {parseCalendarDate(
                         ingredient.expiration_date
                       ).toLocaleDateString()}
                     </span>

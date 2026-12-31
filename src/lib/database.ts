@@ -11,6 +11,7 @@ import type {
   UserPreferences,
   UserProfile,
 } from "../types";
+import { calendarDateFromToday } from "./dates";
 import { handleApiError, logError } from "./errorUtils";
 import { supabase } from "./supabase";
 import {
@@ -138,15 +139,12 @@ export const ingredientService = {
   },
 
   async getExpiringSoon(userId: string, days = 7): Promise<Ingredient[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("ingredients")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -255,7 +253,7 @@ export const recipeService = {
     }
 
     // Validate all returned recipes
-    return validateArrayOrThrow(recipeSchema, data || []) as Recipe[];
+    return validateArrayOrThrow(recipeSchema, data || []);
   },
 
   async getById(id: string): Promise<Recipe | null> {
@@ -271,7 +269,7 @@ export const recipeService = {
       }
 
       // Validate output data
-      return data ? (validateOrThrow(recipeSchema, data) as Recipe) : null;
+      return data ? validateOrThrow(recipeSchema, data) : null;
     } catch (error: unknown) {
       if (
         typeof error === "object" &&
@@ -387,7 +385,7 @@ export const recipeService = {
     }
 
     // Validate output data
-    return validateOrThrow(recipeSchema, data) as Recipe;
+    return validateOrThrow(recipeSchema, data);
   },
 
   async update(id: string, updates: Partial<Recipe>): Promise<Recipe> {
@@ -406,7 +404,7 @@ export const recipeService = {
     }
 
     // Validate output data
-    return validateOrThrow(recipeSchema, data) as Recipe;
+    return validateOrThrow(recipeSchema, data);
   },
 
   async delete(id: string): Promise<void> {
@@ -580,10 +578,7 @@ export const shoppingListService = {
     }
 
     // Validate all returned shopping list items
-    return validateArrayOrThrow(
-      shoppingListItemSchema,
-      data || []
-    ) as ShoppingListItem[];
+    return validateArrayOrThrow(shoppingListItemSchema, data || []);
   },
 
   async createItem(
@@ -603,7 +598,7 @@ export const shoppingListService = {
     }
 
     // Validate output data
-    return validateOrThrow(shoppingListItemSchema, data) as ShoppingListItem;
+    return validateOrThrow(shoppingListItemSchema, data);
   },
 
   async updateItem(
@@ -628,7 +623,7 @@ export const shoppingListService = {
     }
 
     // Validate output data
-    return validateOrThrow(shoppingListItemSchema, data) as ShoppingListItem;
+    return validateOrThrow(shoppingListItemSchema, data);
   },
 
   async deleteItem(id: string): Promise<void> {
@@ -658,7 +653,7 @@ export const shoppingListService = {
     }
 
     // Validate output data
-    return validateOrThrow(shoppingListItemSchema, data) as ShoppingListItem;
+    return validateOrThrow(shoppingListItemSchema, data);
   },
 
   async createFromRecipe(
@@ -715,10 +710,7 @@ export const shoppingListService = {
     }
 
     // Validate returned data
-    return validateArrayOrThrow(
-      shoppingListItemSchema,
-      data || []
-    ) as ShoppingListItem[];
+    return validateArrayOrThrow(shoppingListItemSchema, data || []);
   },
   async addToPantryFromShopping(
     userId: string,
@@ -751,7 +743,7 @@ export const leftoverService = {
     }
 
     // Validate all returned leftovers
-    return validateArrayOrThrow(leftoverSchema, data || []) as Leftover[];
+    return validateArrayOrThrow(leftoverSchema, data || []);
   },
 
   async create(
@@ -771,7 +763,7 @@ export const leftoverService = {
     }
 
     // Validate output data
-    return validateOrThrow(leftoverSchema, data) as Leftover;
+    return validateOrThrow(leftoverSchema, data);
   },
 
   async update(id: string, updates: Partial<Leftover>): Promise<Leftover> {
@@ -790,7 +782,7 @@ export const leftoverService = {
     }
 
     // Validate output data
-    return validateOrThrow(leftoverSchema, data) as Leftover;
+    return validateOrThrow(leftoverSchema, data);
   },
 
   async delete(id: string): Promise<void> {
@@ -802,15 +794,12 @@ export const leftoverService = {
   },
 
   async getExpiringSoon(userId: string, days = 3): Promise<Leftover[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("leftovers")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -818,7 +807,7 @@ export const leftoverService = {
     }
 
     // Validate all returned leftovers
-    return validateArrayOrThrow(leftoverSchema, data || []) as Leftover[];
+    return validateArrayOrThrow(leftoverSchema, data || []);
   },
 
   async createFromRecipe(
@@ -829,15 +818,12 @@ export const leftoverService = {
     unit = "portions",
     notes?: string
   ): Promise<Leftover> {
-    const expirationDate = new Date();
-    expirationDate.setDate(expirationDate.getDate() + 3); // Default 3 days for leftovers
-
     return await this.create({
       user_id: userId,
       name: `${recipeName} (Leftovers)`,
       quantity,
       unit,
-      expiration_date: expirationDate.toISOString().split("T")[0],
+      expiration_date: calendarDateFromToday(3), // Default 3 days for leftovers
       source_recipe_id: recipeId,
       notes: notes || "Created from recipe",
     });
@@ -876,7 +862,7 @@ export const userProfileService = {
       if (!data) {
         return null;
       }
-      return validateOrThrow(userProfileSchema, data) as UserProfile;
+      return validateOrThrow(userProfileSchema, data);
     } catch (error: unknown) {
       if (
         typeof error === "object" &&
@@ -921,7 +907,7 @@ export const userProfileService = {
     }
 
     // Validate output data
-    return validateOrThrow(userProfileSchema, data) as UserProfile;
+    return validateOrThrow(userProfileSchema, data);
   },
 };
 
@@ -938,7 +924,10 @@ export const userPreferencesService = {
       if (error) {
         throw error;
       }
-      return validateOrThrow(userPreferencesSchema, data) as UserPreferences;
+      if (!data) {
+        return null;
+      }
+      return validateOrThrow(userPreferencesSchema, data);
     } catch (error: unknown) {
       if (
         typeof error === "object" &&
@@ -982,7 +971,9 @@ export const userPreferencesService = {
 
     const { data, error } = await supabase
       .from("user_preferences")
-      .upsert(dataToUpsert)
+      // The row is unique per user. Without this, upsert matches on the primary
+      // key, which is not sent, and always tries to insert a second row.
+      .upsert(dataToUpsert, { onConflict: "user_id" })
       .select()
       .single();
 
@@ -991,7 +982,7 @@ export const userPreferencesService = {
     }
 
     // Validate output data
-    return validateOrThrow(userPreferencesSchema, data) as UserPreferences;
+    return validateOrThrow(userPreferencesSchema, data);
   },
 };
 
@@ -1083,7 +1074,7 @@ export const chatMessageService = {
     }
 
     // Validate all returned chat messages
-    return validateArrayOrThrow(chatMessageSchema, data || []) as ChatMessage[];
+    return validateArrayOrThrow(chatMessageSchema, data || []);
   },
 
   async create(
@@ -1117,7 +1108,7 @@ export const chatMessageService = {
     }
 
     // Validate output data
-    return validateOrThrow(chatMessageSchema, data) as ChatMessage;
+    return validateOrThrow(chatMessageSchema, data);
   },
 
   async delete(id: string): Promise<void> {
