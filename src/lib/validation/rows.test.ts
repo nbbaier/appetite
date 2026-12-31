@@ -6,7 +6,7 @@ import {
   ingredientUpdateSchema,
   leftoverSchema,
   leftoverUpdateSchema,
-  recipeInsertSchema,
+  recipeInputSchema,
   recipeSchema,
   shoppingListItemSchema,
   shoppingListItemUpdateSchema,
@@ -200,7 +200,6 @@ describe("input schemas", () => {
 
   it("creates a recipe without an image but rejects a malformed URL", () => {
     const recipe = {
-      user_id: ID,
       title: "Toast",
       description: "Bread, toasted",
       image_url: "",
@@ -209,12 +208,37 @@ describe("input schemas", () => {
       servings: 1,
       difficulty: "Easy",
       cuisine_type: "",
+      ingredients: [],
+      instructions: [],
     };
-    expect(recipeInsertSchema.safeParse(recipe).success).toBe(true);
+    expect(recipeInputSchema.safeParse(recipe).success).toBe(true);
     expect(
-      recipeInsertSchema.safeParse({ ...recipe, image_url: "not a url" })
-        .success
+      recipeInputSchema.safeParse({ ...recipe, image_url: "not a url" }).success
     ).toBe(false);
+  });
+
+  it("accepts recipe ingredients that a shopping list can take over", () => {
+    const { ingredients } = recipeInputSchema.shape;
+    const egg = {
+      ingredient_name: " Egg ",
+      quantity: 0.07,
+      unit: "pieces",
+      notes: "",
+    };
+    expect(ingredients.parse([egg])[0].ingredient_name).toBe("Egg");
+    for (const wrong of [
+      { ingredient_name: "  " },
+      { quantity: 0 },
+      { quantity: Number.NaN },
+      { quantity: 0.333 },
+      { quantity: 100_000 },
+      { unit: " " },
+      { notes: "x".repeat(501) },
+    ]) {
+      expect(ingredients.safeParse([{ ...egg, ...wrong }]).success).toBe(false);
+    }
+    expect(ingredients.safeParse(new Array(100).fill(egg)).success).toBe(true);
+    expect(ingredients.safeParse(new Array(101).fill(egg)).success).toBe(false);
   });
 
   it("saves a chat message that suggests a shared recipe", () => {

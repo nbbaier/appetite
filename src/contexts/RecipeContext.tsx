@@ -9,14 +9,19 @@ import {
   useState,
 } from "react";
 import { bookmarkService, recipeService } from "../lib/database";
-import type { Recipe, RecipeIngredient, RecipeInstruction } from "../types";
+import type { RecipeInput } from "../lib/validation";
+import type {
+  Recipe,
+  RecipeIngredient,
+  RecipeInstruction,
+  RecipeWithDetails,
+} from "../types";
 import { useAuth } from "./AuthContext";
 
 /** Every change rejects if it was not saved, and then leaves the lists as they were. */
 interface RecipeContextType {
-  addRecipe: (
-    recipe: Omit<Recipe, "id" | "created_at" | "updated_at">
-  ) => Promise<void>;
+  /** Saves the recipe with its ingredients and steps, and resolves to them. */
+  addRecipe: (input: RecipeInput) => Promise<RecipeWithDetails>;
   bookmarkedRecipes: string[];
   /**
    * Resolves to false if no row was deleted: the recipe was already gone or is
@@ -32,7 +37,8 @@ interface RecipeContextType {
   selectedRecipe: Recipe | null;
   setSelectedRecipe: React.Dispatch<React.SetStateAction<Recipe | null>>;
   toggleBookmark: (recipeId: string) => Promise<void>;
-  updateRecipe: (id: string, updates: Partial<Recipe>) => Promise<void>;
+  /** Replaces the whole recipe, also where its details are open. */
+  updateRecipe: (id: string, input: RecipeInput) => Promise<RecipeWithDetails>;
 }
 
 /** How a saved change affects a downloaded list. Must be safe to apply twice. */
@@ -205,22 +211,29 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const addRecipe = useCallback(
-    async (recipe: Omit<Recipe, "id" | "created_at" | "updated_at">) => {
-      const saved = await recipeService.create(recipe);
-      applySavedChange({ recipes: (list) => insertRecipe(list, saved) });
+    async (input: RecipeInput) => {
+      const saved = await recipeService.create(input);
+      applySavedChange({ recipes: (list) => insertRecipe(list, saved.recipe) });
+      return saved;
     },
     [applySavedChange]
   );
 
   const updateRecipe = useCallback(
-    async (id: string, updates: Partial<Recipe>) => {
-      const saved = await recipeService.update(id, updates);
+    async (id: string, input: RecipeInput) => {
+      const saved = await recipeService.update(id, input);
       applySavedChange({
         recipes: (list) =>
-          list.map((recipe) => (recipe.id === saved.id ? saved : recipe)),
+          list.map((recipe) => (recipe.id === id ? saved.recipe : recipe)),
       });
+      if (selectedRecipe?.id === id) {
+        setSelectedRecipe(saved.recipe);
+        setRecipeIngredients(saved.ingredients);
+        setRecipeInstructions(saved.instructions);
+      }
+      return saved;
     },
-    [applySavedChange]
+    [applySavedChange, selectedRecipe]
   );
 
   const deleteRecipe = useCallback(

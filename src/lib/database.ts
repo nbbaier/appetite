@@ -7,6 +7,7 @@ import type {
   Recipe,
   RecipeIngredient,
   RecipeInstruction,
+  RecipeWithDetails,
   ShoppingList,
   ShoppingListItem,
   UserPreferences,
@@ -27,11 +28,11 @@ import {
   leftoverInsertSchema,
   leftoverSchema,
   leftoverUpdateSchema,
+  type RecipeInput,
   recipeIngredientSchema,
-  recipeInsertSchema,
+  recipeInputSchema,
   recipeInstructionSchema,
   recipeSchema,
-  recipeUpdateSchema,
   shoppingListInsertSchema,
   shoppingListItemInsertSchema,
   shoppingListItemSchema,
@@ -69,6 +70,12 @@ const countSchema = z.number().int().nonnegative();
 const canCookSummarySchema = z.object({
   total: countSchema,
   recipes: z.array(recipeSchema),
+});
+
+const savedRecipeSchema = z.object({
+  recipe: recipeSchema,
+  ingredients: z.array(recipeIngredientSchema),
+  instructions: z.array(recipeInstructionSchema),
 });
 
 // In-memory cache utility
@@ -330,6 +337,27 @@ export const ingredientService = {
   },
 };
 
+/**
+ * Adds a recipe, or replaces the one with this id, together with its
+ * ingredients and steps. The database saves all of it or nothing, and takes the
+ * owner from the session.
+ */
+async function saveRecipe(
+  input: RecipeInput,
+  id?: string
+): Promise<RecipeWithDetails> {
+  const { data, error } = await supabase.rpc("save_recipe", {
+    p_recipe: validateOrThrow(recipeInputSchema, input),
+    ...(id && { p_recipe_id: id }),
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return validateOrThrow(savedRecipeSchema, data);
+}
+
 // Recipe operations
 export const recipeService = {
   // Shared recipes plus the user's own
@@ -429,6 +457,16 @@ export const recipeService = {
     return validateArrayOrThrow(recipeInstructionSchema, data || []);
   },
 
+  // Null if the recipe is gone
+  async getWithDetails(id: string): Promise<RecipeWithDetails | null> {
+    const [recipe, ingredients, instructions] = await Promise.all([
+      this.getById(id),
+      this.getIngredients(id),
+      this.getInstructions(id),
+    ]);
+    return recipe && { recipe, ingredients, instructions };
+  },
+
   // Same matching rule as getCanCook, evaluated in the database against the
   // signed-in user's whole pantry
   async getCanCookSummary(limit: number): Promise<LimitedRows<Recipe>> {
@@ -474,11 +512,14 @@ export const recipeService = {
               ri.ingredient_name.toLowerCase()
             ) || [];
 
-          return requiredIngredients.every((required: string) =>
-            userIngredients.some(
-              (available: string) =>
-                available.toLowerCase().includes(required) ||
-                required.includes(available.toLowerCase())
+          return (
+            requiredIngredients.length > 0 &&
+            requiredIngredients.every((required: string) =>
+              userIngredients.some(
+                (available: string) =>
+                  available.toLowerCase().includes(required) ||
+                  required.includes(available.toLowerCase())
+              )
             )
           );
         }
@@ -487,43 +528,13 @@ export const recipeService = {
     return canCookRecipes;
   },
 
-  async create(
-    recipe: Omit<Recipe, "id" | "created_at" | "updated_at">
-  ): Promise<Recipe> {
-    // Validate input data
-    const validatedInput = validateOrThrow(recipeInsertSchema, recipe);
-
-    const { data, error } = await supabase
-      .from("recipes")
-      .insert([validatedInput])
-      .select()
-      .single();
-
-    if (error) {
-      throw error;
-    }
-
-    // Validate output data
-    return validateOrThrow(recipeSchema, data);
+  create(input: RecipeInput): Promise<RecipeWithDetails> {
+    return saveRecipe(input);
   },
 
-  async update(id: string, updates: Partial<Recipe>): Promise<Recipe> {
-    // Validate input data
-    const validatedUpdates = validateOrThrow(recipeUpdateSchema, updates);
-
-    const { data, error } = await supabase
-      .from("recipes")
-      .update(validatedUpdates)
-      .eq("id", id)
-      .select()
-      .single();
-
-    if (error) {
-      throw error;
-    }
-
-    // Validate output data
-    return validateOrThrow(recipeSchema, data);
+  // Replaces every field, ingredient and step
+  update(id: string, input: RecipeInput): Promise<RecipeWithDetails> {
+    return saveRecipe(input, id);
   },
 
   // Returns false when no row was deleted, which is not an error to PostgREST

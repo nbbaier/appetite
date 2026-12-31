@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { bookmarkService, recipeService } from "../lib/database";
-import type { Recipe } from "../types";
+import type { RecipeInput } from "../lib/validation";
+import type { Recipe, RecipeWithDetails } from "../types";
 import { RecipeProvider, useRecipe } from "./RecipeContext";
 
 const auth = vi.hoisted(() => ({ user: { id: "user1" } }));
@@ -43,6 +44,13 @@ const recipe = (id: string, day: number, title = id): Recipe => ({
   updated_at: `2026-01-0${day}T00:00:00Z`,
   user_id: "user1",
 });
+const saved = (value: Recipe): RecipeWithDetails => ({
+  recipe: value,
+  ingredients: [],
+  instructions: [],
+});
+// What is sent does not matter here: the lists show what the database returns.
+const input = {} as RecipeInput;
 const newest = recipe("newest", 3);
 const middle = recipe("middle", 2);
 const oldest = recipe("oldest", 1);
@@ -74,13 +82,13 @@ async function renderLoaded(recipes: Recipe[]) {
 
 it("shows each saved change in place without another download", async () => {
   const { result } = await renderLoaded([newest, oldest]);
-  vi.mocked(recipeService.create).mockResolvedValue(middle);
-  await act(() => result.current.addRecipe(middle));
+  vi.mocked(recipeService.create).mockResolvedValue(saved(middle));
+  await act(() => result.current.addRecipe(input));
   expect(result.current.recipes).toEqual([newest, middle, oldest]);
 
   const renamed = { ...middle, title: "Renamed" };
-  vi.mocked(recipeService.update).mockResolvedValue(renamed);
-  await act(() => result.current.updateRecipe(middle.id, { title: "x" }));
+  vi.mocked(recipeService.update).mockResolvedValue(saved(renamed));
+  await act(() => result.current.updateRecipe(middle.id, input));
   expect(result.current.recipes).toEqual([newest, renamed, oldest]);
 
   vi.mocked(recipeService.delete).mockResolvedValue(true);
@@ -96,16 +104,16 @@ it("shows each saved change in place without another download", async () => {
 
 it("shows a change only once it is saved, and never if it fails", async () => {
   const { result } = await renderLoaded([oldest]);
-  const write = deferred<Recipe>();
+  const write = deferred<RecipeWithDetails>();
   const offline = new Error("offline");
   vi.mocked(recipeService.create).mockReturnValue(write.promise);
   vi.mocked(recipeService.update).mockRejectedValue(offline);
   vi.mocked(recipeService.delete).mockRejectedValue(offline);
   vi.mocked(bookmarkService.removeBookmark).mockRejectedValueOnce(offline);
 
-  let adding = Promise.resolve();
+  let adding: Promise<unknown> = Promise.resolve();
   act(() => {
-    adding = result.current.addRecipe(newest);
+    adding = result.current.addRecipe(input);
   });
   expect(result.current.recipes).toEqual([oldest]);
   await act(async () => {
@@ -114,7 +122,7 @@ it("shows a change only once it is saved, and never if it fails", async () => {
   });
   await act(async () => {
     const { current } = result;
-    await expect(current.updateRecipe(oldest.id, {})).rejects.toBe(offline);
+    await expect(current.updateRecipe(oldest.id, input)).rejects.toBe(offline);
     await expect(current.deleteRecipe(oldest.id)).rejects.toBe(offline);
     await expect(current.toggleBookmark(oldest.id)).rejects.toBe(offline);
   });
@@ -132,9 +140,9 @@ it("keeps changes saved while an older download is still running", async () => {
   rerender();
   expect(getAll).toHaveBeenCalledTimes(2);
 
-  vi.mocked(recipeService.create).mockResolvedValue(newest);
+  vi.mocked(recipeService.create).mockResolvedValue(saved(newest));
   vi.mocked(recipeService.delete).mockResolvedValue(true);
-  await act(() => result.current.addRecipe(newest));
+  await act(() => result.current.addRecipe(input));
   await act(() => result.current.deleteRecipe(oldest.id));
   await act(async () => downloads[1].resolve([middle, oldest]));
   expect(result.current.recipes).toEqual([newest, middle]);
@@ -189,9 +197,42 @@ it("retries a failed download after the next saved change", async () => {
   const consoleError = vi.spyOn(console, "error").mockReturnValue(undefined);
   const { result } = renderRecipes();
   await act(async () => downloads[0].reject(new Error("offline")));
-  vi.mocked(recipeService.create).mockResolvedValue(newest);
-  await act(() => result.current.addRecipe(newest));
+  vi.mocked(recipeService.create).mockResolvedValue(saved(newest));
+  await act(() => result.current.addRecipe(input));
   await act(async () => downloads[1].resolve([newest, oldest]));
   expect(result.current.recipes).toEqual([newest, oldest]);
   consoleError.mockRestore();
+});
+
+it("shows the saved ingredients and steps of the open recipe", async () => {
+  const { result } = await renderLoaded([middle, oldest]);
+  act(() => result.current.setSelectedRecipe(oldest));
+  const egg = {
+    id: "i1",
+    recipe_id: oldest.id,
+    ingredient_name: "Egg",
+    quantity: 1,
+    unit: "pieces",
+  };
+  const step = {
+    id: "s1",
+    recipe_id: oldest.id,
+    step_number: 1,
+    instruction: "Boil",
+  };
+  const renamed = { ...oldest, title: "Renamed" };
+  vi.mocked(recipeService.update).mockResolvedValue({
+    recipe: renamed,
+    ingredients: [egg],
+    instructions: [step],
+  });
+  await act(() => result.current.updateRecipe(oldest.id, input));
+  expect(result.current.selectedRecipe).toEqual(renamed);
+  expect(result.current.recipeIngredients).toEqual([egg]);
+  expect(result.current.recipeInstructions).toEqual([step]);
+
+  vi.mocked(recipeService.update).mockResolvedValue(saved(middle));
+  await act(() => result.current.updateRecipe(middle.id, input));
+  expect(result.current.selectedRecipe).toEqual(renamed);
+  expect(result.current.recipeIngredients).toEqual([egg]);
 });
