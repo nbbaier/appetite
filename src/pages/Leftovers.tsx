@@ -33,6 +33,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { leftoverService } from "../lib/database";
+import { daysUntil } from "../lib/dates";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Leftover } from "../types";
 
@@ -157,14 +158,7 @@ export function Leftovers() {
     if (!expirationDate) {
       return null;
     }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const expDate = new Date(expirationDate);
-    expDate.setHours(0, 0, 0, 0);
-
-    const diffTime = expDate.getTime() - today.getTime();
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    return daysUntil(expirationDate);
   };
 
   const filteredLeftovers = leftovers.filter((leftover) =>

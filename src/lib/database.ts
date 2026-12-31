@@ -12,6 +12,7 @@ import type {
   UserPreferences,
   UserProfile,
 } from "../types";
+import { calendarDateFromToday } from "./dates";
 import { handleApiError, logError } from "./errorUtils";
 import { supabase } from "./supabase";
 import {
@@ -69,12 +70,6 @@ const canCookSummarySchema = z.object({
   total: countSchema,
   recipes: z.array(recipeSchema),
 });
-
-function daysFromNow(days: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return date.toISOString().split("T")[0];
-}
 
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
@@ -180,7 +175,7 @@ export const ingredientService = {
       .select("*", { count: "exact" })
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", daysFromNow(days))
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true })
       .limit(limit);
 
@@ -892,7 +887,7 @@ export const leftoverService = {
       .select("*", { count: "exact" })
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", daysFromNow(days))
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true })
       .limit(limit);
 
@@ -914,15 +909,12 @@ export const leftoverService = {
     unit = "portions",
     notes?: string
   ): Promise<Leftover> {
-    const expirationDate = new Date();
-    expirationDate.setDate(expirationDate.getDate() + 3); // Default 3 days for leftovers
-
     return await this.create({
       user_id: userId,
       name: `${recipeName} (Leftovers)`,
       quantity,
       unit,
-      expiration_date: expirationDate.toISOString().split("T")[0],
+      expiration_date: calendarDateFromToday(3), // Default 3 days for leftovers
       source_recipe_id: recipeId,
       notes: notes || "Created from recipe",
     });

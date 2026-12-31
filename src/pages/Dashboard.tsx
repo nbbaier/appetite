@@ -27,6 +27,7 @@ import {
   leftoverService,
   recipeService,
 } from "../lib/database";
+import { daysUntil } from "../lib/dates";
 import type { Ingredient, Leftover, Recipe } from "../types";
 
 const PANTRY_EXPIRY_DAYS = 7;
@@ -125,14 +126,6 @@ export function Dashboard() {
     }
   }, [user, loadDashboardData, loadCanCook]);
 
-  const getDaysUntilExpiration = (expirationDate: string) => {
-    const expDate = new Date(expirationDate);
-    const today = new Date();
-    const diffTime = expDate.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
-  };
-
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -186,9 +179,7 @@ export function Dashboard() {
 
                 <div className="space-y-2">
                   {expiringLeftovers.map((leftover) => {
-                    const daysLeft = getDaysUntilExpiration(
-                      leftover.expiration_date ?? ""
-                    );
+                    const daysLeft = daysUntil(leftover.expiration_date ?? "");
                     return (
                       <div
                         className="flex items-center justify-between text-sm"
@@ -479,9 +470,7 @@ export function Dashboard() {
             {expiringSoonItems.length > 0 ? (
               <div className="space-y-3">
                 {expiringSoonItems.map((item) => {
-                  const daysLeft = getDaysUntilExpiration(
-                    item.expiration_date ?? ""
-                  );
+                  const daysLeft = daysUntil(item.expiration_date ?? "");
                   return (
                     <div
                       className="flex items-center justify-between rounded-lg border border-orange-200 bg-orange-50 p-3"
