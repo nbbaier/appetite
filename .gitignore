@@ -25,3 +25,6 @@ pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 !src/lib
+
+# unslop-anything scratch record, regenerated before each treat
+.unslop-anything/wiring.json
