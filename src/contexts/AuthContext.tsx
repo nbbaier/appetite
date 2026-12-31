@@ -25,6 +25,25 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function userDataKey({
+  last_sign_in_at: _lastSignInAt,
+  updated_at: _updatedAt,
+  ...data
+}: User): string {
+  return JSON.stringify(data);
+}
+
+/**
+ * Supabase sends a new user object with every auth event, including tab refocus
+ * and token refresh. Returns the previous object when nothing but its
+ * timestamps changed, so effects that depend on `user` do not run again.
+ */
+function keepUnchangedUser(prev: User | null, next: User | null): User | null {
+  const isUnchanged =
+    prev !== null && next !== null && userDataKey(prev) === userDataKey(next);
+  return isUnchanged ? prev : next;
+}
+
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
@@ -69,7 +88,7 @@ export function AuthProvider({
             console.warn("Supabase session error:", error);
           }
           setSession(session);
-          setUser(session?.user ?? null);
+          setUser((prev) => keepUnchangedUser(prev, session?.user ?? null));
           setLoading(false);
         }
       } catch (error) {
@@ -93,7 +112,7 @@ export function AuthProvider({
         (_event: AuthChangeEvent, session: Session | null) => {
           if (mounted) {
             setSession(session);
-            setUser(session?.user ?? null);
+            setUser((prev) => keepUnchangedUser(prev, session?.user ?? null));
             setLoading(false);
           }
         }
