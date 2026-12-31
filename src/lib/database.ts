@@ -979,7 +979,9 @@ export const userPreferencesService = {
 
     const { data, error } = await supabase
       .from("user_preferences")
-      .upsert(dataToUpsert)
+      // The row is unique per user. Without this, upsert matches on the primary
+      // key, which is not sent, and always tries to insert a second row.
+      .upsert(dataToUpsert, { onConflict: "user_id" })
       .select()
       .single();
 
