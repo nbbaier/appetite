@@ -10,13 +10,13 @@ function TestComponent() {
   const dispatch = useChatDispatch();
   return (
     <>
-      <div data-testid="inputValue">{state.inputValue}</div>
+      <div data-testid="isTyping">{String(state.isTyping)}</div>
       <button
-        data-testid="set-input"
-        onClick={() => dispatch({ type: "SET_INPUT", payload: "hello" })}
+        data-testid="set-typing"
+        onClick={() => dispatch({ type: "SET_TYPING", payload: true })}
         type="button"
       >
-        Set Input
+        Set Typing
       </button>
     </>
   );
@@ -45,7 +45,7 @@ describe("ChatContext", () => {
         <TestComponent />
       </ChatProvider>
     );
-    expect(screen.getByTestId("inputValue").textContent).toBe("");
+    expect(screen.getByTestId("isTyping").textContent).toBe("false");
   });
 
   it("updates state via dispatch", async () => {
@@ -54,10 +54,10 @@ describe("ChatContext", () => {
         <TestComponent />
       </ChatProvider>
     );
-    const btn = screen.getByTestId("set-input");
+    const btn = screen.getByTestId("set-typing");
     btn.click();
     await waitFor(() => {
-      expect(screen.getByTestId("inputValue").textContent).toBe("hello");
+      expect(screen.getByTestId("isTyping").textContent).toBe("true");
     });
   });
 
@@ -81,7 +81,6 @@ describe("ChatContext", () => {
             timestamp: new Date(),
           },
         });
-        dispatch({ type: "SET_INPUT", payload: "test" });
         dispatch({ type: "SET_TYPING", payload: true });
         dispatch({ type: "CLEAR_CONVERSATION" });
         dispatch({ type: "SET_CONVERSATION", payload: "conv1" });
