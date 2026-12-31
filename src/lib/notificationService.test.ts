@@ -188,4 +188,116 @@ describe("checkExpiringItems", () => {
 
     expect(onNotify).toHaveBeenCalledTimes(2);
   });
+
+  describe("when several items are due", () => {
+    const THRESHOLDS = { criticalDays: 3, warningDays: 7 };
+    const leftoverDueIn = (id: string, days: number): Leftover => {
+      const date = getToday();
+      date.setDate(date.getDate() + days);
+      return {
+        ...baseLeftover,
+        id,
+        name: `Soup ${id}`,
+        expiration_date: formatDate(date),
+      };
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-03-01T12:00:00.000Z"));
+    });
+
+    it("notifies individually for up to three items", () => {
+      const onNotify = vi.fn();
+      checkExpiringItems({
+        ...THRESHOLDS,
+        ingredients: [],
+        leftovers: ["a", "b", "c"].map((id) => leftoverDueIn(id, 2)),
+        onNotify,
+      });
+
+      expect(
+        onNotify.mock.calls.map(([{ description }]) => description)
+      ).toEqual(["Leftover: Soup a", "Leftover: Soup b", "Leftover: Soup c"]);
+    });
+
+    it("sends one summary with counts by severity for more than three", () => {
+      const onNotify = vi.fn();
+      checkExpiringItems({
+        ...THRESHOLDS,
+        ingredients: [],
+        leftovers: [
+          leftoverDueIn("a", 6),
+          leftoverDueIn("b", 2),
+          leftoverDueIn("c", -3),
+          leftoverDueIn("d", 6),
+          leftoverDueIn("not-due", 30),
+        ],
+        onNotify,
+      });
+
+      expect(onNotify.mock.calls).toEqual([
+        [
+          {
+            message: "4 leftovers expired or expiring soon.",
+            description: "1 expired, 1 critical, 2 warning",
+            notificationType: "expired",
+          },
+        ],
+      ]);
+    });
+
+    it("omits empty severities and uses the most severe one present", () => {
+      const onNotify = vi.fn();
+      checkExpiringItems({
+        ...THRESHOLDS,
+        ingredients: [
+          {
+            ...baseIngredient,
+            expiration_date: leftoverDueIn("x", 6).expiration_date,
+          },
+        ],
+        leftovers: ["a", "b", "c"].map((id) => leftoverDueIn(id, 2)),
+        onNotify,
+      });
+
+      expect(onNotify.mock.calls).toEqual([
+        [
+          {
+            message: "4 items expired or expiring soon.",
+            description: "3 critical, 1 warning",
+            notificationType: "critical",
+          },
+        ],
+      ]);
+    });
+
+    it("puts every summarized item on cooldown", () => {
+      const leftovers = ["a", "b", "c", "d", "e"].map((id) =>
+        leftoverDueIn(id, 2)
+      );
+      const onNotify = vi.fn();
+      const check = (items: Leftover[]) =>
+        checkExpiringItems({
+          ...THRESHOLDS,
+          ingredients: [],
+          leftovers: items,
+          notificationCooldownMs: 60_000,
+          onNotify,
+        });
+
+      check(leftovers);
+      expect(onNotify).toHaveBeenCalledTimes(1);
+
+      onNotify.mockClear();
+      check(leftovers);
+      expect(onNotify).not.toHaveBeenCalled();
+
+      check([...leftovers, leftoverDueIn("new", 2)]);
+      expect(onNotify).toHaveBeenCalledTimes(1);
+      expect(onNotify).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "Leftover: Soup new" })
+      );
+    });
+  });
 });
