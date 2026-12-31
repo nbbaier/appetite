@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { useAuth } from "../contexts/AuthContext";
-import { ingredientService } from "../lib/database";
+import { useMemo } from "react";
+import { usePantry } from "../contexts/PantryContext";
+import type { Ingredient } from "../types";
 
 interface IngredientHistory {
   category: string;
@@ -9,65 +9,40 @@ interface IngredientHistory {
   name: string;
 }
 
-export function useIngredientHistory() {
-  const { user } = useAuth();
-  const [history, setHistory] = useState<IngredientHistory[]>([]);
-  const [loading, setLoading] = useState(true);
+// One entry per name, most frequent first, then most recent
+function buildHistory(ingredients: Ingredient[]): IngredientHistory[] {
+  const historyMap = new Map<string, IngredientHistory>();
 
-  const loadHistory = useCallback(async () => {
-    if (!user) {
-      return;
-    }
+  for (const ingredient of ingredients) {
+    const name = ingredient.name.toLowerCase();
+    const existing = historyMap.get(name);
 
-    try {
-      setLoading(true);
-      const ingredients = await ingredientService.getAll(user.id);
-
-      // Process ingredients to create history with frequency
-      const historyMap = new Map<string, IngredientHistory>();
-
-      for (const ingredient of ingredients) {
-        const name = ingredient.name.toLowerCase();
-        const existing = historyMap.get(name);
-
-        if (existing) {
-          existing.frequency += 1;
-          if (new Date(ingredient.created_at) > existing.lastUsed) {
-            existing.lastUsed = new Date(ingredient.created_at);
-          }
-        } else {
-          historyMap.set(name, {
-            name: ingredient.name,
-            frequency: 1,
-            lastUsed: new Date(ingredient.created_at),
-            category: ingredient.category,
-          });
-        }
+    if (existing) {
+      existing.frequency += 1;
+      if (new Date(ingredient.created_at) > existing.lastUsed) {
+        existing.lastUsed = new Date(ingredient.created_at);
       }
-
-      // Convert to array and sort by frequency and recency
-      const historyArray = Array.from(historyMap.values()).sort((a, b) => {
-        // First sort by frequency (descending)
-        if (b.frequency !== a.frequency) {
-          return b.frequency - a.frequency;
-        }
-        // Then by recency (most recent first)
-        return b.lastUsed.getTime() - a.lastUsed.getTime();
+    } else {
+      historyMap.set(name, {
+        name: ingredient.name,
+        frequency: 1,
+        lastUsed: new Date(ingredient.created_at),
+        category: ingredient.category,
       });
-
-      setHistory(historyArray);
-    } catch (error) {
-      console.error("Error loading ingredient history:", error);
-    } finally {
-      setLoading(false);
     }
-  }, [user]);
+  }
 
-  useEffect(() => {
-    if (user) {
-      loadHistory();
+  return Array.from(historyMap.values()).sort((a, b) => {
+    if (b.frequency !== a.frequency) {
+      return b.frequency - a.frequency;
     }
-  }, [user, loadHistory]);
+    return b.lastUsed.getTime() - a.lastUsed.getTime();
+  });
+}
+
+export function useIngredientHistory() {
+  const { ingredients, loading, loadIngredients } = usePantry();
+  const history = useMemo(() => buildHistory(ingredients), [ingredients]);
 
   const getFrequentIngredients = (limit = 10) =>
     history
@@ -76,7 +51,7 @@ export function useIngredientHistory() {
       .map((item) => item.name);
 
   const getRecentIngredients = (limit = 10) =>
-    history
+    [...history]
       .sort((a, b) => b.lastUsed.getTime() - a.lastUsed.getTime())
       .slice(0, limit)
       .map((item) => item.name);
@@ -89,6 +64,6 @@ export function useIngredientHistory() {
     getFrequentIngredients,
     getRecentIngredients,
     getAllIngredientNames,
-    refreshHistory: loadHistory,
+    refreshHistory: loadIngredients,
   };
 }

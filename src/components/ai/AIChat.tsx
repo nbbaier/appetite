@@ -21,21 +21,16 @@ import {
   useChatDispatch,
 } from "../../contexts/ChatContext";
 import { useNotification } from "../../contexts/NotificationContext";
+import { usePantry } from "../../contexts/PantryContext";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
 import {
   chatMessageService,
   conversationService,
-  ingredientService,
   recipeService,
   userPreferencesService,
 } from "../../lib/database";
 import { handleApiError } from "../../lib/errorUtils";
-import type {
-  Conversation,
-  Ingredient,
-  Recipe,
-  UserPreferences,
-} from "../../types";
+import type { Conversation, Recipe, UserPreferences } from "../../types";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 
@@ -127,8 +122,10 @@ function AIChat() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [_loadingConversations, setLoadingConversations] = useState(false);
   const [_loadingMessages, setLoadingMessages] = useState(false);
-  const [userIngredients, setUserIngredients] = useState<Ingredient[]>([]);
-  const [_availableRecipes, setAvailableRecipes] = useState<Recipe[]>([]);
+  const { ingredients, hasLoaded, loading: pantryLoading } = usePantry();
+  const pantryPending = pantryLoading && !hasLoaded;
+  const pantryRef = useRef({ ingredients, pending: pantryPending });
+  const pantryWaitersRef = useRef<(() => void)[]>([]);
   const [userPreferences, setUserPreferences] =
     useState<UserPreferences | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -138,20 +135,33 @@ function AIChat() {
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const { notify } = useNotification();
 
+  useLayoutEffect(() => {
+    pantryRef.current = { ingredients, pending: pantryPending };
+    if (!pantryPending) {
+      for (const resolve of pantryWaitersRef.current.splice(0)) {
+        resolve();
+      }
+    }
+  }, [ingredients, pantryPending]);
+
+  // A message sent before the first pantry load ends waits for it, so the
+  // assistant does not answer as if the pantry were empty.
+  const getPantryNames = async (): Promise<string[]> => {
+    if (pantryRef.current.pending) {
+      await new Promise<void>((resolve) => {
+        pantryWaitersRef.current.push(resolve);
+      });
+    }
+    return pantryRef.current.ingredients.map((ing) => ing.name);
+  };
+
   const loadUserData = useCallback(async () => {
     if (!user) {
       return;
     }
 
     try {
-      const [ingredients, recipes, preferences] = await Promise.all([
-        ingredientService.getAll(user.id),
-        recipeService.getAll(),
-        userPreferencesService.getPreferences(user.id),
-      ]);
-      setUserIngredients(ingredients);
-      setAvailableRecipes(recipes);
-      setUserPreferences(preferences);
+      setUserPreferences(await userPreferencesService.getPreferences(user.id));
     } catch (error) {
       console.error("Error loading user data:", error);
       notify(handleApiError(error), { type: "error" });
@@ -264,7 +274,7 @@ function AIChat() {
         role: "user" as const,
         content: userMessage,
       });
-      const ingredientNames = userIngredients.map((ing) => ing.name);
+      const ingredientNames = await getPantryNames();
       const userContext = {
         userIngredients: ingredientNames,
         userPreferences: userPreferences
@@ -361,9 +371,8 @@ function AIChat() {
       }
       if (
         aiContent.toLowerCase().includes("recipe") &&
-        userIngredients.length > 0
+        ingredientNames.length > 0
       ) {
-        const ingredientNames = userIngredients.map((ing) => ing.name);
         const canCookRecipes = await recipeService.getCanCook(ingredientNames);
         recipes = canCookRecipes.slice(0, 2);
       }

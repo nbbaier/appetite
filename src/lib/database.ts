@@ -818,8 +818,8 @@ export const shoppingListService = {
     quantity: number,
     unit: string,
     category = "Other"
-  ): Promise<void> {
-    await ingredientService.addOrUpdateFromShopping(
+  ): Promise<Ingredient> {
+    return await ingredientService.addOrUpdateFromShopping(
       userId,
       itemName,
       quantity,

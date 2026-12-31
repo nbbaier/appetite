@@ -26,23 +26,18 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
+import { usePantry } from "../contexts/PantryContext";
+import { useRecipePicker } from "../hooks/useRecipePicker";
 import { useTableChanges } from "../hooks/useTableChanges";
 
 import {
   clearCache,
   getFromCache,
-  ingredientService,
-  recipeService,
   setToCache,
   shoppingListService,
 } from "../lib/database";
 import { handleApiError, logError } from "../lib/errorUtils";
-import type {
-  Ingredient,
-  Recipe,
-  ShoppingList,
-  ShoppingListItem,
-} from "../types";
+import type { ShoppingList, ShoppingListItem } from "../types";
 
 const CATEGORIES = [
   "Produce",
@@ -89,8 +84,8 @@ export function Shopping() {
   const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
   const [selectedList, setSelectedList] = useState<ShoppingList | null>(null);
   const [listItems, setListItems] = useState<ShoppingListItem[]>([]);
-  const [userIngredients, setUserIngredients] = useState<Ingredient[]>([]);
-  const [availableRecipes, setAvailableRecipes] = useState<Recipe[]>([]);
+  const { ingredients: userIngredients, applySavedIngredient } = usePantry();
+  const recipePicker = useRecipePicker();
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -134,22 +129,6 @@ export function Shopping() {
         setToCache(`shoppingLists_${user.id}`, lists);
       }
       setShoppingLists(lists);
-
-      // Caching for ingredients
-      let ingredients = getFromCache<Ingredient[]>(`ingredients_${user.id}`);
-      if (!ingredients) {
-        ingredients = await ingredientService.getAll(user.id);
-        setToCache(`ingredients_${user.id}`, ingredients);
-      }
-      setUserIngredients(ingredients);
-
-      // Caching for recipes
-      let recipes = getFromCache<Recipe[]>("recipes_all");
-      if (!recipes) {
-        recipes = await recipeService.getAll();
-        setToCache("recipes_all", recipes);
-      }
-      setAvailableRecipes(recipes);
     } catch (error) {
       const message = handleApiError(error);
       setError(message);
@@ -159,6 +138,14 @@ export function Shopping() {
       setLoading(false);
     }
   }, [notify, user]);
+
+  const openRecipeModal = () => {
+    setShowRecipeModal(true);
+    recipePicker.load();
+  };
+
+  // Stable: the modal resets its search whenever onClose changes
+  const closeRecipeModal = useCallback(() => setShowRecipeModal(false), []);
 
   const loadListItems = useCallback(async () => {
     if (!selectedList) {
@@ -388,14 +375,14 @@ export function Shopping() {
 
       // If item was just marked as purchased, add it to pantry
       if (!isPurchased && user) {
-        await shoppingListService.addToPantryFromShopping(
+        const saved = await shoppingListService.addToPantryFromShopping(
           user.id,
           updatedItem.name,
           updatedItem.quantity,
           updatedItem.unit,
           updatedItem.category
         );
-        clearCache(`ingredients_${user.id}`);
+        applySavedIngredient(saved);
       }
 
       await loadListItems();
@@ -581,7 +568,7 @@ export function Shopping() {
       {selectedList ? (
         <>
           <ListHeaderWithStats
-            onAddFromRecipe={() => setShowRecipeModal(true)}
+            onAddFromRecipe={openRecipeModal}
             onAddItem={() => setShowAddForm(true)}
             purchasedCount={purchasedCount}
             selectedList={selectedList}
@@ -624,7 +611,7 @@ export function Shopping() {
                     </Button>
                     <Button
                       className="text-sm sm:text-base"
-                      onClick={() => setShowRecipeModal(true)}
+                      onClick={openRecipeModal}
                       variant="outline"
                     >
                       Add from Recipe
@@ -690,10 +677,12 @@ export function Shopping() {
 
       {/* Add From Recipe Modal */}
       <AddFromRecipeModal
-        availableRecipes={availableRecipes}
-        loading={loading}
+        availableRecipes={recipePicker.recipes}
+        error={recipePicker.error}
+        loading={recipePicker.loading}
         onAddFromRecipe={addFromRecipe}
-        onClose={() => setShowRecipeModal(false)}
+        onClose={closeRecipeModal}
+        onRetry={recipePicker.load}
         visible={showRecipeModal}
       />
 

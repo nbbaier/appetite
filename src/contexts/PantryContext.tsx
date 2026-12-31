@@ -5,10 +5,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTableChanges } from "../hooks/useTableChanges";
 import { ingredientService } from "../lib/database";
+import { logError } from "../lib/errorUtils";
 import type { Ingredient } from "../types";
 import { useAuth } from "./AuthContext";
 
@@ -19,7 +21,11 @@ interface PantryContextType {
   addIngredients: (
     ingredients: Omit<Ingredient, "id" | "created_at" | "updated_at">[]
   ) => Promise<void>;
+  /** Puts a row that was just written elsewhere (e.g. Shopping) into the list. */
+  applySavedIngredient: (saved: Ingredient) => void;
   deleteIngredient: (id: string) => Promise<void>;
+  /** False until a load succeeds, so an empty list is not mistaken for an empty pantry. */
+  hasLoaded: boolean;
   ingredients: Ingredient[];
   loadIngredients: () => Promise<void>;
   loading: boolean;
@@ -35,16 +41,42 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   const { user } = useAuth();
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  // Loads are numbered so a slow, older response never replaces newer data.
+  const latestLoadRef = useRef(0);
+  const appliedLoadRef = useRef(0);
+  const pendingLoadsRef = useRef(0);
 
-  // Leaves `loading` alone, so that the list stays on screen.
+  // Never turns `loading` on, so that the list stays on screen. The newest load
+  // turns it off.
   const refreshIngredients = useCallback(async () => {
     if (!user) {
       return;
     }
+    latestLoadRef.current += 1;
+    const loadId = latestLoadRef.current;
+    pendingLoadsRef.current += 1;
     try {
-      setIngredients(await ingredientService.getAll(user.id));
+      const data = await ingredientService.getAll(user.id);
+      if (loadId > appliedLoadRef.current) {
+        appliedLoadRef.current = loadId;
+        setIngredients(data);
+        setHasLoaded(true);
+      }
     } catch (error) {
-      console.error("Error loading ingredients:", error);
+      if (loadId === latestLoadRef.current) {
+        logError(
+          new Error("Could not load your pantry. Please try again.", {
+            cause: error,
+          }),
+          "PantryContext.loadIngredients"
+        );
+      }
+    } finally {
+      pendingLoadsRef.current -= 1;
+      if (loadId === latestLoadRef.current) {
+        setLoading(false);
+      }
     }
   }, [user]);
 
@@ -54,8 +86,23 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     setLoading(true);
     await refreshIngredients();
-    setLoading(false);
   }, [user, refreshIngredients]);
+
+  const applySavedIngredient = useCallback(
+    (saved: Ingredient) => {
+      setIngredients((current) =>
+        current.some((item) => item.id === saved.id)
+          ? current.map((item) => (item.id === saved.id ? saved : item))
+          : [saved, ...current]
+      );
+      if (pendingLoadsRef.current > 0) {
+        // A pending load may have read the table before this write: drop it, reload.
+        appliedLoadRef.current = latestLoadRef.current;
+        refreshIngredients();
+      }
+    },
+    [refreshIngredients]
+  );
 
   const addIngredient = useCallback(
     async (
@@ -139,7 +186,9 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     () => ({
       ingredients,
       loading,
+      hasLoaded,
       loadIngredients,
+      applySavedIngredient,
       addIngredient,
       addIngredients,
       updateIngredient,
@@ -149,7 +198,9 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     [
       ingredients,
       loading,
+      hasLoaded,
       loadIngredients,
+      applySavedIngredient,
       addIngredient,
       addIngredients,
       updateIngredient,
