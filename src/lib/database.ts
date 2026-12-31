@@ -11,6 +11,7 @@ import type {
   UserPreferences,
   UserProfile,
 } from "../types";
+import { calendarDateFromToday } from "./dates";
 import { handleApiError, logError } from "./errorUtils";
 import { supabase } from "./supabase";
 import {
@@ -138,15 +139,12 @@ export const ingredientService = {
   },
 
   async getExpiringSoon(userId: string, days = 7): Promise<Ingredient[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("ingredients")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -796,15 +794,12 @@ export const leftoverService = {
   },
 
   async getExpiringSoon(userId: string, days = 3): Promise<Leftover[]> {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
     const { data, error } = await supabase
       .from("leftovers")
       .select("*")
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
-      .lte("expiration_date", futureDate.toISOString().split("T")[0])
+      .lte("expiration_date", calendarDateFromToday(days))
       .order("expiration_date", { ascending: true });
 
     if (error) {
@@ -823,15 +818,12 @@ export const leftoverService = {
     unit = "portions",
     notes?: string
   ): Promise<Leftover> {
-    const expirationDate = new Date();
-    expirationDate.setDate(expirationDate.getDate() + 3); // Default 3 days for leftovers
-
     return await this.create({
       user_id: userId,
       name: `${recipeName} (Leftovers)`,
       quantity,
       unit,
-      expiration_date: expirationDate.toISOString().split("T")[0],
+      expiration_date: calendarDateFromToday(3), // Default 3 days for leftovers
       source_recipe_id: recipeId,
       notes: notes || "Created from recipe",
     });

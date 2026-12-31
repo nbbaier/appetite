@@ -7,6 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import React from "react";
+import { daysUntil } from "../../lib/dates";
 import type { Leftover } from "../../types";
 import { Badge } from "../ui/badge";
 import { Card, CardContent } from "../ui/card";
@@ -28,14 +29,7 @@ function LeftoverCardRaw({
     if (!leftover.expiration_date) {
       return null;
     }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const expDate = new Date(leftover.expiration_date);
-    expDate.setHours(0, 0, 0, 0);
-
-    const diffTime = expDate.getTime() - today.getTime();
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    return daysUntil(leftover.expiration_date);
   };
 
   const isExpired = () => {
