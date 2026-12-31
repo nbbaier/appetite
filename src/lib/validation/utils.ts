@@ -68,27 +68,6 @@ export function validateOrThrow<T>(schema: z.ZodSchema<T>, data: unknown): T {
 }
 
 /**
- * Validates environment variables
- */
-export function validateEnv<T>(
-  schema: z.ZodSchema<T>,
-  env: Record<string, string | undefined>
-): T {
-  const result = schema.safeParse(env);
-
-  if (!result.success) {
-    const errors = formatZodErrors(result.error);
-    const errorMessage = `Environment validation failed:\n${errors.map((e) => `- ${e.field}: ${e.message}`).join("\n")}`;
-
-    // In production, this should halt the application
-    // Always halt the application on validation failure
-    throw new Error(errorMessage);
-  }
-
-  return result.data;
-}
-
-/**
  * Validates an array of items and throws an error if validation fails.
  * This is more efficient than mapping over individual items as it validates
  * the entire array at once using z.array(schema).

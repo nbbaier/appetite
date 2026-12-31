@@ -25,6 +25,7 @@ vi.mock("./components/layout/Layout", () => ({
   Layout: ({ children }: PropsWithChildren) => children,
 }));
 vi.mock("./lib/database", () => ({
+  clearCache: vi.fn(),
   recipeService: { getAll: vi.fn().mockResolvedValue([]) },
   bookmarkService: { getUserBookmarks: vi.fn().mockResolvedValue([]) },
 }));

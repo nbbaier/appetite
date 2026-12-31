@@ -3,6 +3,7 @@ import type React from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { recipeService } from "../../lib/database";
+import { calendarDateFromToday } from "../../lib/dates";
 import type { Leftover, Recipe } from "../../types";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -260,7 +261,7 @@ export function LeftoverForm({
         {/* Expiration Date */}
         <Input
           label="Expiration Date (Optional)"
-          min={new Date().toISOString().split("T")[0]}
+          min={calendarDateFromToday()}
           onChange={(e) =>
             setFormData({ ...formData, expiration_date: e.target.value })
           }
