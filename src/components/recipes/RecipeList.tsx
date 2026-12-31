@@ -6,38 +6,28 @@ import { RecipeCard } from "./RecipeCard";
 
 interface RecipeListProps {
   bookmarkedRecipes: string[];
+  /** Adds the percentage and missing ingredients to the recipes with these ids. */
   canCookMatches?: RecipeMatchResult[];
   onBookmark: (id: string) => void;
   onDelete?: (recipe: Recipe) => void;
   onEdit?: (recipe: Recipe) => void;
-  onSelectRecipe: (recipe: Recipe) => void;
+  onSelectRecipe: (recipe: Recipe | RecipeMatchResult) => void;
+  /** A match stands in for a recipe that is not loaded. */
   recipes: (Recipe | RecipeMatchResult)[];
 }
 
 interface RecipeGridCellData {
   bookmarkedRecipes: string[];
-  canCookMatchById: Map<string, RecipeMatchResult>;
   columnCount: number;
   onBookmark: (id: string) => void;
   onDelete?: (recipe: Recipe) => void;
   onEdit?: (recipe: Recipe) => void;
-  onSelectRecipe: (recipe: Recipe) => void;
+  onSelectRecipe: (recipe: Recipe | RecipeMatchResult) => void;
   recipes: (Recipe | RecipeMatchResult)[];
 }
 
 function getRecipeId(recipe: Recipe | RecipeMatchResult) {
   return "id" in recipe ? recipe.id : recipe.recipe_id;
-}
-
-function getRecipeMatchInfo(
-  recipe: Recipe | RecipeMatchResult,
-  canCookMatchById: Map<string, RecipeMatchResult>
-) {
-  if ("recipe_id" in recipe) {
-    return canCookMatchById.get(recipe.recipe_id);
-  }
-
-  return;
 }
 
 const RecipeGridCell = ({
@@ -49,7 +39,6 @@ const RecipeGridCell = ({
   bookmarkedRecipes,
   onBookmark,
   onSelectRecipe,
-  canCookMatchById,
   onEdit,
   onDelete,
   columnCount,
@@ -62,16 +51,13 @@ const RecipeGridCell = ({
 
   const recipe = recipes[index];
   const recipeId = getRecipeId(recipe);
-  const matchInfo = getRecipeMatchInfo(recipe, canCookMatchById);
 
   return (
     <div style={style} {...ariaAttributes}>
       <RecipeCard
         isBookmarked={bookmarkedRecipes.includes(recipeId)}
-        matchPercentage={matchInfo?.match_percentage}
-        missingIngredients={matchInfo?.missing_ingredients}
         onBookmark={onBookmark}
-        onClick={() => onSelectRecipe(recipe as Recipe)}
+        onClick={() => onSelectRecipe(recipe)}
         onDelete={onDelete}
         onEdit={onEdit}
         recipe={recipe}
@@ -99,8 +85,8 @@ const RecipeListComponent: React.FC<RecipeListProps> = ({
     return matchMap;
   }, [canCookMatches]);
 
-  // Virtualize if list is long
-  if (recipes.length > 30) {
+  // Virtualize if list is long. The fixed rows have no room for match details.
+  if (recipes.length > 30 && !canCookMatches) {
     const columnCount = 3;
     const rowCount = Math.ceil(recipes.length / columnCount);
 
@@ -112,7 +98,6 @@ const RecipeListComponent: React.FC<RecipeListProps> = ({
           bookmarkedRecipes,
           onBookmark,
           onSelectRecipe,
-          canCookMatchById,
           onEdit,
           onDelete,
           columnCount,
@@ -132,7 +117,7 @@ const RecipeListComponent: React.FC<RecipeListProps> = ({
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
       {recipes.map((recipe) => {
         const recipeId = getRecipeId(recipe);
-        const matchInfo = getRecipeMatchInfo(recipe, canCookMatchById);
+        const matchInfo = canCookMatchById.get(recipeId);
 
         return (
           <RecipeCard
@@ -141,7 +126,7 @@ const RecipeListComponent: React.FC<RecipeListProps> = ({
             matchPercentage={matchInfo?.match_percentage}
             missingIngredients={matchInfo?.missing_ingredients}
             onBookmark={onBookmark}
-            onClick={() => onSelectRecipe(recipe as Recipe)}
+            onClick={() => onSelectRecipe(recipe)}
             onDelete={onDelete}
             onEdit={onEdit}
             recipe={recipe}

@@ -49,10 +49,18 @@ import {
 
 // Type for Supabase function result
 export interface RecipeMatchResult {
+  /** Whole number. 100 only if nothing is missing. */
   match_percentage: number;
   missing_ingredients: string[];
   recipe_id: string;
   recipe_title: string;
+}
+
+// Rounded once, here, so that a card, its filter and its sort order cannot
+// disagree: 66.67 is shown as 67% and passes a minimum of 67.
+function toWholePercentage(percentage: number, isComplete: boolean): number {
+  const highest = isComplete ? 100 : 99;
+  return Math.min(Math.round(percentage), highest);
 }
 
 // The first few rows of a query, plus how many rows matched in total
@@ -577,14 +585,20 @@ export const recipeService = {
     if (error) {
       throw error;
     }
-    return (data || []).map((row: RecipeMatchResult) => ({
-      recipe_id: row.recipe_id,
-      recipe_title: row.recipe_title,
-      match_percentage: Number(row.match_percentage),
-      missing_ingredients: Array.isArray(row.missing_ingredients)
+    return (data || []).map((row: RecipeMatchResult) => {
+      const missing = Array.isArray(row.missing_ingredients)
         ? row.missing_ingredients
-        : [],
-    }));
+        : [];
+      return {
+        recipe_id: row.recipe_id,
+        recipe_title: row.recipe_title,
+        match_percentage: toWholePercentage(
+          Number(row.match_percentage),
+          missing.length === 0
+        ),
+        missing_ingredients: missing,
+      };
+    });
   },
 };
 

@@ -34,11 +34,14 @@ interface RecipeDetailModalProps {
   ingredients: RecipeIngredient[];
   instructions: RecipeInstruction[];
   isBookmarked: boolean;
+  /** The ingredients and steps could not be loaded. */
+  loadFailed?: boolean;
   loading: boolean;
   onBookmark: (id: string) => void;
   onClose: () => void;
   onDelete?: () => void;
   onEdit?: () => void;
+  onRetry?: () => void;
   open: boolean;
   openingEdit?: boolean;
   recipe: Recipe | null;
@@ -95,6 +98,8 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
   ingredients,
   instructions,
   loading,
+  loadFailed = false,
+  onRetry,
   onClose,
   isBookmarked,
   onBookmark,
@@ -127,6 +132,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
     return null;
   }
   const missingIngredients = getMissingIngredients();
+  const showDetails = !(loading || loadFailed);
   return (
     <div className="fixed inset-0 z-modal flex items-center justify-center p-4 pb-[env(safe-area-inset-bottom)]">
       <Card className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
@@ -206,7 +212,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
         </CardHeader>
         <ScrollArea className="h-[calc(90vh-300px)]">
           <CardContent className="p-4 sm:p-6">
-            {loading ? (
+            {loading && (
               <div
                 aria-label="Loading recipe details"
                 className="flex items-center justify-center py-8"
@@ -214,7 +220,18 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
               >
                 <div className="size-8 animate-spin rounded-full border-primary border-b-2" />
               </div>
-            ) : (
+            )}
+            {loadFailed && !loading && (
+              <div className="py-8 text-center" role="alert">
+                <p className="mb-4 text-gray-700 text-sm sm:text-base">
+                  Could not load the ingredients and steps of this recipe.
+                </p>
+                <Button onClick={onRetry} variant="outline">
+                  Try again
+                </Button>
+              </div>
+            )}
+            {showDetails && (
               <div className="space-y-6">
                 {/* Quick Add to Shopping List Button */}
                 {missingIngredients.length > 0 &&
