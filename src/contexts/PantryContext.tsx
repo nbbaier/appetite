@@ -45,7 +45,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   // Loads are numbered so a slow, older response never replaces newer data.
   const latestLoadRef = useRef(0);
   const appliedLoadRef = useRef(0);
-  const loadInFlightRef = useRef(false);
+  const pendingLoadsRef = useRef(0);
 
   const loadIngredients = useCallback(async () => {
     if (!user) {
@@ -53,7 +53,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     latestLoadRef.current += 1;
     const loadId = latestLoadRef.current;
-    loadInFlightRef.current = true;
+    pendingLoadsRef.current += 1;
     try {
       setLoading(true);
       const data = await ingredientService.getAll(user.id);
@@ -72,8 +72,8 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
     } finally {
+      pendingLoadsRef.current -= 1;
       if (loadId === latestLoadRef.current) {
-        loadInFlightRef.current = false;
         setLoading(false);
       }
     }
@@ -86,8 +86,8 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
           ? current.map((item) => (item.id === saved.id ? saved : item))
           : [saved, ...current]
       );
-      if (loadInFlightRef.current) {
-        // That load may have read the table before this write: drop it, reload.
+      if (pendingLoadsRef.current > 0) {
+        // A pending load may have read the table before this write: drop it, reload.
         appliedLoadRef.current = latestLoadRef.current;
         loadIngredients();
       }

@@ -100,3 +100,20 @@ it("reports a failed load and does not count it as loaded", async () => {
   expect(consoleError).toHaveBeenCalledOnce();
   consoleError.mockRestore();
 });
+
+it("does not lose a saved row to an older load after a newer one fails", async () => {
+  const consoleError = vi.spyOn(console, "error").mockReturnValue(undefined);
+  const pantry = renderPantry();
+  act(() => {
+    pantry.current.loadIngredients();
+  });
+  await act(async () => responses[1].reject(new Error("offline")));
+  act(() => pantry.current.applySavedIngredient(item("b", "Milk")));
+  await act(async () => responses[0].resolve([item("a", "Rice")]));
+  expect(pantry.current.ingredients).toEqual([item("b", "Milk")]);
+
+  const fresh = [item("b", "Milk"), item("a", "Rice")];
+  await act(async () => responses[2].resolve(fresh));
+  expect(pantry.current.ingredients).toEqual(fresh);
+  consoleError.mockRestore();
+});
