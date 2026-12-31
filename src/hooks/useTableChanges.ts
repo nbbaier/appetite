@@ -1,3 +1,4 @@
+import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import debounce from "lodash.debounce";
 import { useEffect } from "react";
 import { supabase } from "../lib/supabase";
@@ -5,9 +6,21 @@ import { supabase } from "../lib/supabase";
 const QUIET_MS = 300;
 const MAX_WAIT_MS = 2000;
 
+/** Deletes only carry the id of the row. */
+export type RowChange = RealtimePostgresChangesPayload<{
+  id: string;
+  updated_at: string;
+}>;
+
 interface TableChangesOptions {
   /** Column that `value` is matched against. */
   column: string;
+  /**
+   * Says whether the screen already shows this change, for example because this
+   * device made it. `onChange` is skipped if that holds for every changed row.
+   * Asked once per row, about its last change. Must be stable.
+   */
+  isAlreadyShown?: (change: RowChange) => boolean;
   /** Must be stable: the subscription restarts when it changes. */
   onChange: () => void;
   table: string;
@@ -22,6 +35,7 @@ interface TableChangesOptions {
  */
 export function useTableChanges({
   column,
+  isAlreadyShown,
   onChange,
   table,
   value,
@@ -31,7 +45,31 @@ export function useTableChanges({
       return;
     }
 
-    const notify = debounce(onChange, QUIET_MS, { maxWait: MAX_WAIT_MS });
+    const lastChanges = new Map<string, RowChange>();
+    let mustReload = false;
+    const notify = debounce(
+      () => {
+        const hasNews =
+          mustReload ||
+          [...lastChanges.values()].some((change) => !isAlreadyShown?.(change));
+        mustReload = false;
+        lastChanges.clear();
+        if (hasNews) {
+          onChange();
+        }
+      },
+      QUIET_MS,
+      { maxWait: MAX_WAIT_MS }
+    );
+    const recordChange = (change: RowChange) => {
+      const row = change?.eventType === "DELETE" ? change.old : change?.new;
+      if (isAlreadyShown && row?.id) {
+        lastChanges.set(row.id, change);
+      } else {
+        mustReload = true;
+      }
+      notify();
+    };
     let hasSubscribed = false;
     const channel = supabase
       .channel(`${table}-changes-${value}`)
@@ -43,13 +81,14 @@ export function useTableChanges({
           table,
           filter: `${column}=eq.${value}`,
         },
-        () => notify()
+        recordChange
       )
       .subscribe((status) => {
         if (status !== "SUBSCRIBED") {
           return;
         }
         if (hasSubscribed) {
+          mustReload = true;
           notify();
         }
         hasSubscribed = true;
@@ -59,5 +98,5 @@ export function useTableChanges({
       notify.cancel();
       channel.unsubscribe();
     };
-  }, [column, onChange, table, value]);
+  }, [column, isAlreadyShown, onChange, table, value]);
 }
