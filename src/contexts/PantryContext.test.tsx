@@ -193,4 +193,35 @@ describe("PantryContext", () => {
     ).rejects.toThrow("insert failed");
     expect(ingredientService.getAll).toHaveBeenCalledTimes(1); // initial load only
   });
+
+  it("rejects a failed add, update or delete and keeps the list", async () => {
+    const { result } = renderHook(() => usePantry(), {
+      wrapper: PantryProvider,
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const before = result.current.ingredients;
+    const failure = new Error("offline");
+    vi.mocked(ingredientService.create).mockRejectedValueOnce(failure);
+    vi.mocked(ingredientService.update).mockRejectedValueOnce(failure);
+    vi.mocked(ingredientService.delete).mockRejectedValueOnce(failure);
+
+    const { addIngredient, updateIngredient, deleteIngredient } =
+      result.current;
+    await expect(
+      addIngredient({
+        name: "Rice",
+        user_id: "user1",
+        quantity: 2,
+        unit: "kg",
+        category: "Grains",
+      })
+    ).rejects.toBe(failure);
+    await expect(updateIngredient("i1", { name: "Salt" })).rejects.toBe(
+      failure
+    );
+    await expect(deleteIngredient("i1")).rejects.toBe(failure);
+
+    expect(result.current.ingredients).toBe(before);
+    expect(ingredientService.getAll).toHaveBeenCalledTimes(1);
+  });
 });

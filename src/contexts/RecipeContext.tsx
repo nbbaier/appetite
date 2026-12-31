@@ -12,12 +12,17 @@ import { bookmarkService, recipeService } from "../lib/database";
 import type { Recipe, RecipeIngredient, RecipeInstruction } from "../types";
 import { useAuth } from "./AuthContext";
 
+/** Every change rejects if it was not saved, and then leaves the lists as they were. */
 interface RecipeContextType {
   addRecipe: (
     recipe: Omit<Recipe, "id" | "created_at" | "updated_at">
   ) => Promise<void>;
   bookmarkedRecipes: string[];
-  deleteRecipe: (id: string) => Promise<void>;
+  /**
+   * Resolves to false if no row was deleted: the recipe was already gone or is
+   * not the user's. The list is then reloaded.
+   */
+  deleteRecipe: (id: string) => Promise<boolean>;
   loading: boolean;
   loadRecipeDetails: (recipe: Recipe) => Promise<void>;
   loadRecipes: () => Promise<void>;
@@ -78,8 +83,9 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
 
-  // Never turns `loading` on. The newest load turns it off.
-  const refreshRecipes = useCallback(async () => {
+  // Never turns `loading` on. The newest load turns it off. Returns the recipes
+  // it loaded, or null if that failed or a newer load was faster.
+  const refreshRecipes = useCallback(async (): Promise<Recipe[] | null> => {
     latestLoadRef.current += 1;
     const loadId = latestLoadRef.current;
     pendingLoadsRef.current += 1;
@@ -89,7 +95,7 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const data = await recipeService.getAll();
       if (loadId < appliedLoadRef.current) {
-        return;
+        return null;
       }
       appliedLoadRef.current = loadId;
       // Only show public (user_id is null) or current user's recipes
@@ -113,12 +119,14 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
         setBookmarkedRecipes([]);
       }
       lastLoadFailedRef.current = false;
+      return filtered;
     } catch (error) {
       console.error("Error loading recipes:", error);
       // An older load that fails after a newer one succeeded does not matter.
       if (loadId >= appliedLoadRef.current) {
         lastLoadFailedRef.current = true;
       }
+      return null;
     } finally {
       pendingLoadsRef.current -= 1;
       if (pendingLoadsRef.current === 0) {
@@ -180,21 +188,17 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user) {
         return;
       }
-      try {
-        if (bookmarkedRecipes.includes(recipeId)) {
-          await bookmarkService.removeBookmark(user.id, recipeId);
-          applySavedChange({
-            bookmarks: (ids) => ids.filter((id) => id !== recipeId),
-          });
-        } else {
-          await bookmarkService.addBookmark(user.id, recipeId);
-          applySavedChange({
-            bookmarks: (ids) =>
-              ids.includes(recipeId) ? ids : [...ids, recipeId],
-          });
-        }
-      } catch (error) {
-        console.error("Error toggling bookmark:", error);
+      if (bookmarkedRecipes.includes(recipeId)) {
+        await bookmarkService.removeBookmark(user.id, recipeId);
+        applySavedChange({
+          bookmarks: (ids) => ids.filter((id) => id !== recipeId),
+        });
+      } else {
+        await bookmarkService.addBookmark(user.id, recipeId);
+        applySavedChange({
+          bookmarks: (ids) =>
+            ids.includes(recipeId) ? ids : [...ids, recipeId],
+        });
       }
     },
     [user, bookmarkedRecipes, applySavedChange]
@@ -202,50 +206,45 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const addRecipe = useCallback(
     async (recipe: Omit<Recipe, "id" | "created_at" | "updated_at">) => {
-      try {
-        const saved = await recipeService.create(recipe);
-        applySavedChange({ recipes: (list) => insertRecipe(list, saved) });
-      } catch (error) {
-        console.error("Error adding recipe:", error);
-      }
+      const saved = await recipeService.create(recipe);
+      applySavedChange({ recipes: (list) => insertRecipe(list, saved) });
     },
     [applySavedChange]
   );
 
   const updateRecipe = useCallback(
     async (id: string, updates: Partial<Recipe>) => {
-      try {
-        const saved = await recipeService.update(id, updates);
-        applySavedChange({
-          recipes: (list) =>
-            list.map((recipe) => (recipe.id === saved.id ? saved : recipe)),
-        });
-      } catch (error) {
-        console.error("Error updating recipe:", error);
-      }
+      const saved = await recipeService.update(id, updates);
+      applySavedChange({
+        recipes: (list) =>
+          list.map((recipe) => (recipe.id === saved.id ? saved : recipe)),
+      });
     },
     [applySavedChange]
   );
 
   const deleteRecipe = useCallback(
     async (id: string) => {
-      try {
-        const wasDeleted = await recipeService.delete(id);
-        if (!wasDeleted) {
-          // Already gone, or not ours to delete: only a reload can tell.
-          await loadRecipes();
-          return;
+      const wasDeleted = await recipeService.delete(id);
+      const unselect = () =>
+        setSelectedRecipe((current) => (current?.id === id ? null : current));
+      if (!wasDeleted) {
+        // Already gone, or not ours to delete: only a reload can tell.
+        const latest = await refreshRecipes();
+        if (latest && !latest.some((recipe) => recipe.id === id)) {
+          unselect();
         }
-        applySavedChange({
-          recipes: (list) => list.filter((recipe) => recipe.id !== id),
-          // The database deletes a recipe's bookmarks with it.
-          bookmarks: (ids) => ids.filter((recipeId) => recipeId !== id),
-        });
-      } catch (error) {
-        console.error("Error deleting recipe:", error);
+        return false;
       }
+      applySavedChange({
+        recipes: (list) => list.filter((recipe) => recipe.id !== id),
+        // The database deletes a recipe's bookmarks with it.
+        bookmarks: (ids) => ids.filter((recipeId) => recipeId !== id),
+      });
+      unselect();
+      return true;
     },
-    [loadRecipes, applySavedChange]
+    [refreshRecipes, applySavedChange]
   );
 
   useEffect(() => {

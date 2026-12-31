@@ -171,25 +171,40 @@ export function Pantry() {
   const [ingredientToDelete, setIngredientToDelete] = useState<string | null>(
     null
   );
-  const { register, handleSubmit, reset, setValue, control, getValues } =
-    useForm<IngredientFormInput, unknown, IngredientFormData>({
-      resolver: zodResolver(ingredientSchema),
-      defaultValues: {
-        name: "",
-        quantity: 0,
-        unit: "g",
-        category: "Other",
-        expiration_date: "",
-        notes: "",
-        low_stock_threshold: undefined,
-      },
-    });
+  const [isDeleting, setIsDeleting] = useState(false);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setValue,
+    control,
+    getValues,
+    formState: { isSubmitting: isSaving },
+  } = useForm<IngredientFormInput, unknown, IngredientFormData>({
+    resolver: zodResolver(ingredientSchema),
+    defaultValues: {
+      name: "",
+      quantity: 0,
+      unit: "g",
+      category: "Other",
+      expiration_date: "",
+      notes: "",
+      low_stock_threshold: undefined,
+    },
+  });
   const { settings } = useSettings();
   const defaultInventoryThreshold = settings?.inventory_threshold ?? 1;
   const debouncedSetSearchTerm = useRef(
     debounce((value: string) => setSearchTerm(value), 300)
   ).current;
   const { notify } = useNotification();
+  const showSaveError = useCallback(
+    (message: string, error: unknown) => {
+      console.error(message, error);
+      notify(message, { type: "error", description: handleApiError(error) });
+    },
+    [notify]
+  );
 
   // Notification integration
   useEffect(() => {
@@ -237,11 +252,22 @@ export function Pantry() {
         setShowAddForm(false);
         setEditingIngredient(null);
       } catch (error) {
-        console.error("Error saving ingredient:", error);
-        notify(handleApiError(error), { type: "error" });
+        showSaveError(
+          editingIngredient
+            ? "Could not update the ingredient"
+            : "Could not add the ingredient",
+          error
+        );
       }
     },
-    [user, editingIngredient, updateIngredient, addIngredient, reset, notify]
+    [
+      user,
+      editingIngredient,
+      updateIngredient,
+      addIngredient,
+      reset,
+      showSaveError,
+    ]
   );
 
   const handleDeleteClick = useCallback((id: string) => {
@@ -250,19 +276,20 @@ export function Pantry() {
   }, []);
 
   const handleDeleteConfirm = useCallback(async () => {
-    if (!ingredientToDelete) {
+    if (!ingredientToDelete || isDeleting) {
       return;
     }
+    setIsDeleting(true);
     try {
       await deleteIngredient(ingredientToDelete);
-    } catch (error) {
-      console.error("Error deleting ingredient:", error);
-      notify(handleApiError(error), { type: "error" });
-    } finally {
       setDeleteDialogOpen(false);
       setIngredientToDelete(null);
+    } catch (error) {
+      showSaveError("Could not delete the ingredient", error);
+    } finally {
+      setIsDeleting(false);
     }
-  }, [ingredientToDelete, deleteIngredient, notify]);
+  }, [ingredientToDelete, isDeleting, deleteIngredient, showSaveError]);
 
   const resetNaturalLanguageForm = useCallback(() => {
     setNaturalLanguageText("");
@@ -345,8 +372,7 @@ export function Pantry() {
       );
       resetNaturalLanguageForm();
     } catch (error) {
-      console.error("Error adding parsed ingredients:", error);
-      notify(handleApiError(error), { type: "error" });
+      showSaveError("Could not add the ingredients", error);
     } finally {
       setIsAddingToPantry(false);
     }
@@ -356,6 +382,7 @@ export function Pantry() {
     addIngredients,
     resetNaturalLanguageForm,
     notify,
+    showSaveError,
   ]);
 
   const startEdit = useCallback(
@@ -491,6 +518,10 @@ export function Pantry() {
     (ing) => ing.expiration_date
   );
 
+  const submitLabel = editingIngredient
+    ? "Update Ingredient"
+    : "Add Ingredient";
+
   if (loading) {
     return (
       <div
@@ -533,6 +564,7 @@ export function Pantry() {
           </Button>
           <Button
             className="flex items-center justify-center space-x-2 text-sm sm:text-base"
+            disabled={isSaving}
             onClick={() => {
               setShowNaturalLanguageInput(true);
               setShowAddForm(false);
@@ -546,6 +578,7 @@ export function Pantry() {
           {ingredientsWithExpiration.length > 0 && (
             <Button
               className="flex items-center justify-center space-x-2 text-sm sm:text-base"
+              disabled={isSaving}
               onClick={() => {
                 setShowExpirationMonitor(!showExpirationMonitor);
                 setShowAddForm(false);
@@ -762,11 +795,16 @@ export function Pantry() {
               </div>
               {/* Buttons */}
               <div className="flex flex-col justify-end space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
-                <Button className="text-sm sm:text-base" type="submit">
-                  {editingIngredient ? "Update Ingredient" : "Add Ingredient"}
+                <Button
+                  className="text-sm sm:text-base"
+                  disabled={isSaving}
+                  type="submit"
+                >
+                  {isSaving ? "Saving..." : submitLabel}
                 </Button>
                 <Button
                   className="text-sm sm:text-base"
+                  disabled={isSaving}
                   onClick={() => {
                     reset();
                     setShowAddForm(false);
@@ -1035,7 +1073,8 @@ export function Pantry() {
                   <div className="ml-2 flex flex-shrink-0 space-x-1">
                     <button
                       aria-label={`Edit ${ingredient.name}`}
-                      className="rounded p-1.5 text-secondary-400 hover:text-secondary-600"
+                      className="rounded p-1.5 text-secondary-400 hover:text-secondary-600 disabled:pointer-events-none disabled:opacity-50"
+                      disabled={isSaving}
                       onClick={() => startEdit(ingredient)}
                       type="button"
                     >
@@ -1113,7 +1152,14 @@ export function Pantry() {
       )}
 
       {/* Delete Confirmation Dialog */}
-      <AlertDialog onOpenChange={setDeleteDialogOpen} open={deleteDialogOpen}>
+      <AlertDialog
+        onOpenChange={(open) => {
+          if (!isDeleting) {
+            setDeleteDialogOpen(open);
+          }
+        }}
+        open={deleteDialogOpen}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Ingredient</AlertDialogTitle>
@@ -1123,12 +1169,17 @@ export function Pantry() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDeleteConfirm}
+              disabled={isDeleting}
+              onClick={(event) => {
+                // Stay open until the delete succeeds, so it can be retried.
+                event.preventDefault();
+                handleDeleteConfirm();
+              }}
             >
-              Delete
+              {isDeleting ? "Deleting..." : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

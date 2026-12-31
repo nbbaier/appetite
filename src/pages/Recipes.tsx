@@ -34,7 +34,13 @@ import {
   shoppingListService,
   startCacheLoad,
 } from "../lib/database";
+import { handleApiError } from "../lib/errorUtils";
 import type { Recipe, ShoppingList } from "../types";
+
+function showSaveError(message: string, error: unknown) {
+  console.error(message, error);
+  toast.error(message, { description: handleApiError(error) });
+}
 
 export function Recipes() {
   return (
@@ -77,6 +83,8 @@ function RecipeContent() {
   const [sortKey, setSortKey] = useState("recent");
   const [itemsToShow, setItemsToShow] = useState(12);
   const [showRecipeForm, setShowRecipeForm] = useState(false);
+  const [savingRecipe, setSavingRecipe] = useState(false);
+  const [deletingRecipe, setDeletingRecipe] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [formState, setFormState] = useState<{
     user_id: string;
@@ -224,25 +232,59 @@ function RecipeContent() {
   const handleRecipeFormSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (editingRecipe) {
-        await updateRecipe(editingRecipe.id, {
-          ...formState,
-          difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
-        });
-        if (formState.title !== editingRecipe.title) {
-          reloadMatches();
-        }
-      } else {
-        await addRecipe({
-          ...formState,
-          difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
-        });
+      if (savingRecipe) {
+        return;
       }
-      clearCache(`recipes_all_${user?.id}`);
-      setShowRecipeForm(false);
-      setEditingRecipe(null);
+      setSavingRecipe(true);
+      try {
+        if (editingRecipe) {
+          await updateRecipe(editingRecipe.id, {
+            ...formState,
+            difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
+          });
+          if (formState.title !== editingRecipe.title) {
+            reloadMatches();
+          }
+        } else {
+          await addRecipe({
+            ...formState,
+            difficulty: formState.difficulty as "Easy" | "Medium" | "Hard",
+          });
+        }
+        clearCache(`recipes_all_${user?.id}`);
+        setShowRecipeForm(false);
+        setEditingRecipe(null);
+      } catch (error) {
+        showSaveError(
+          editingRecipe
+            ? "Could not update the recipe"
+            : "Could not add the recipe",
+          error
+        );
+      } finally {
+        setSavingRecipe(false);
+      }
     },
-    [editingRecipe, updateRecipe, addRecipe, formState, user, reloadMatches]
+    [
+      savingRecipe,
+      editingRecipe,
+      updateRecipe,
+      addRecipe,
+      formState,
+      user,
+      reloadMatches,
+    ]
+  );
+
+  const handleBookmark = useCallback(
+    async (recipeId: string) => {
+      try {
+        await toggleBookmark(recipeId);
+      } catch (error) {
+        showSaveError("Could not update the bookmark", error);
+      }
+    },
+    [toggleBookmark]
   );
 
   const addMissingToShoppingList = useCallback(async () => {
@@ -420,8 +462,9 @@ function RecipeContent() {
     ) {
       return;
     }
+    setDeletingRecipe(true);
     try {
-      await deleteRecipe(selectedRecipe.id);
+      const wasDeleted = await deleteRecipe(selectedRecipe.id);
       clearCache(`recipes_all_${user?.id}`);
       const matches = getFromCache<RecipeMatchResult[]>(matchesCacheKey);
       if (
@@ -430,19 +473,20 @@ function RecipeContent() {
       ) {
         reloadMatches();
       }
-      toast.success("Recipe deleted successfully.");
-      setSelectedRecipe(null);
-    } catch {
-      toast.error("Failed to delete recipe. Please try again.");
+      if (wasDeleted) {
+        toast.success("Recipe deleted successfully.");
+      } else {
+        toast.error("Could not delete the recipe", {
+          description:
+            "It may already be gone, or you may not be allowed to delete it.",
+        });
+      }
+    } catch (error) {
+      showSaveError("Could not delete the recipe", error);
+    } finally {
+      setDeletingRecipe(false);
     }
-  }, [
-    selectedRecipe,
-    deleteRecipe,
-    setSelectedRecipe,
-    user,
-    matchesCacheKey,
-    reloadMatches,
-  ]);
+  }, [selectedRecipe, deleteRecipe, user, matchesCacheKey, reloadMatches]);
 
   if (loading) {
     return (
@@ -468,7 +512,12 @@ function RecipeContent() {
           <Badge className="bg-green-100 text-green-800" variant="secondary">
             {canCookMatches.length} recipes
           </Badge>
-          <Button className="ml-4" onClick={openAddRecipe} variant="default">
+          <Button
+            className="ml-4"
+            disabled={savingRecipe}
+            onClick={openAddRecipe}
+            variant="default"
+          >
             <Plus className="mr-1 h-4 w-4" /> Add Recipe
           </Button>
         </div>
@@ -597,7 +646,7 @@ function RecipeContent() {
           canCookMatches={
             showCanCookOnly ? (visibleRecipes as RecipeMatchResult[]) : []
           }
-          onBookmark={toggleBookmark}
+          onBookmark={handleBookmark}
           onSelectRecipe={loadRecipeDetails}
           recipes={visibleRecipes}
         />
@@ -631,6 +680,7 @@ function RecipeContent() {
           createLeftoverFromRecipe={createLeftoverFromRecipe}
           creatingLeftover={creatingLeftover}
           currentUserId={user?.id}
+          deleting={deletingRecipe}
           getMissingIngredients={getMissingIngredients}
           ingredients={recipeIngredients}
           instructions={recipeInstructions}
@@ -640,7 +690,7 @@ function RecipeContent() {
               : false
           }
           loading={loading}
-          onBookmark={toggleBookmark}
+          onBookmark={handleBookmark}
           onClose={() => {
             setSelectedRecipe(null);
             setShowAddToShoppingModal(false);
@@ -864,6 +914,7 @@ function RecipeContent() {
             formState={formState}
             handleFormChange={handleFormChange}
             handleRecipeFormSubmit={handleRecipeFormSubmit}
+            saving={savingRecipe}
             setShowRecipeForm={setShowRecipeForm}
           />
         </div>
@@ -883,6 +934,7 @@ function RecipeFormModal({
   handleFormChange,
   handleRecipeFormSubmit,
   editingRecipe,
+  saving,
   setShowRecipeForm,
 }: {
   formState: {
@@ -901,11 +953,12 @@ function RecipeFormModal({
   >;
   handleRecipeFormSubmit: React.FormEventHandler<HTMLFormElement>;
   editingRecipe: Recipe | null;
+  saving: boolean;
   setShowRecipeForm: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !saving) {
         setShowRecipeForm(false);
       }
     };
@@ -913,7 +966,8 @@ function RecipeFormModal({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [setShowRecipeForm]);
+  }, [saving, setShowRecipeForm]);
+  const submitLabel = editingRecipe ? "Update" : "Add";
   return (
     <form
       className="w-full max-w-md space-y-2 rounded-lg bg-white p-6 shadow-lg"
@@ -1050,14 +1104,15 @@ function RecipeFormModal({
       </div>
       <div className="mt-4 flex justify-end space-x-2">
         <Button
+          disabled={saving}
           onClick={() => setShowRecipeForm(false)}
           type="button"
           variant="ghost"
         >
           Cancel
         </Button>
-        <Button type="submit" variant="default">
-          {editingRecipe ? "Update" : "Add"}
+        <Button disabled={saving} type="submit" variant="default">
+          {saving ? "Saving..." : submitLabel}
         </Button>
       </div>
     </form>

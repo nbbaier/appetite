@@ -14,6 +14,7 @@ import { logError } from "../lib/errorUtils";
 import type { Ingredient } from "../types";
 import { useAuth } from "./AuthContext";
 
+/** Every change rejects if it was not saved, and then leaves the list as it was. */
 interface PantryContextType {
   addIngredient: (
     ingredient: Omit<Ingredient, "id" | "created_at" | "updated_at">
@@ -61,6 +62,31 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const ingredientsRef = useRef(ingredients);
+  /*
+   * How the refs below keep the list fresh while loads and writes overlap.
+   *
+   * Event                       | Effect
+   * ----------------------------|----------------------------------------------
+   * Load N starts               | latest = N, pending + 1
+   * N answers, newer than       | If a row was saved while N ran, N may lack it:
+   * applied                     | keep N as fallback. Otherwise show N and set
+   *                             | applied = N.
+   * N answers, older            | Never shown over newer data. Can still become
+   *                             | the fallback, which settling then drops.
+   * N fails                     | failed = N (the highest one is kept)
+   * Any load ends               | pending - 1, revision + 1
+   * The last pending load ends  | Settle: show the fallback plus the rows saved
+   *                             | since, if it is newer than applied. Forget
+   *                             | both.
+   * A write returns rows        | Show them, revision + 1. Remember them if a
+   *                             | load is pending. Reload if a load is pending,
+   *                             | the revision changed since the write was sent,
+   *                             | or failed > applied (the list is out of date).
+   * A delete succeeds           | Hide the id for good. Reload if
+   *                             | failed > applied.
+   * A write or delete fails     | Nothing changes here; the caller gets the
+   *                             | error.
+   */
   // Loads are numbered so a slow, older response never replaces newer data.
   const latestLoadRef = useRef(0);
   const appliedLoadRef = useRef(0);
@@ -213,13 +239,9 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user) {
         return;
       }
-      try {
-        const revision = revisionRef.current;
-        const saved = await ingredientService.create(ingredient);
-        applySavedRows([saved], revision);
-      } catch (error) {
-        console.error("Error adding ingredient:", error);
-      }
+      const revision = revisionRef.current;
+      const saved = await ingredientService.create(ingredient);
+      applySavedRows([saved], revision);
     },
     [user, applySavedRows]
   );
@@ -234,8 +256,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user || ingredientsToCreate.length === 0) {
         return;
       }
-      // All or nothing: let a failure reach the caller, because it means that
-      // none of the ingredients were saved.
+      // All or nothing: a failure means that none of the ingredients were saved.
       const revision = revisionRef.current;
       const saved = await ingredientService.createMany(ingredientsToCreate);
       applySavedRows(saved, revision);
@@ -248,13 +269,9 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user) {
         return;
       }
-      try {
-        const revision = revisionRef.current;
-        const saved = await ingredientService.update(id, updates);
-        applySavedRows([saved], revision);
-      } catch (error) {
-        console.error("Error updating ingredient:", error);
-      }
+      const revision = revisionRef.current;
+      const saved = await ingredientService.update(id, updates);
+      applySavedRows([saved], revision);
     },
     [user, applySavedRows]
   );
@@ -264,15 +281,11 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!user) {
         return;
       }
-      try {
-        await ingredientService.delete(id);
-        deletedIdsRef.current.add(id);
-        setIngredients((current) => current.filter((item) => item.id !== id));
-        if (failedLoadRef.current > appliedLoadRef.current) {
-          refreshIngredients();
-        }
-      } catch (error) {
-        console.error("Error deleting ingredient:", error);
+      await ingredientService.delete(id);
+      deletedIdsRef.current.add(id);
+      setIngredients((current) => current.filter((item) => item.id !== id));
+      if (failedLoadRef.current > appliedLoadRef.current) {
+        refreshIngredients();
       }
     },
     [user, refreshIngredients]

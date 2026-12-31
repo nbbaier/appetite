@@ -1,11 +1,22 @@
 // Error handling utilities for frontend use
 
+// What Chrome, Safari and Firefox report when a request gets no answer.
+const NO_ANSWER_PATTERN =
+  /^(?:\w*Error: )?(?:Failed to fetch(?: \(.*\))?|Load failed(?: \(.*\))?|NetworkError when attempting to fetch resource\.?)$/;
+
 /**
  * Standardizes API error processing and returns a user-friendly message.
  * @param error - The error object from fetch, axios, or Supabase
  * @returns {string} User-friendly error message
  */
 export function handleApiError(error: unknown): string {
+  const message = getErrorMessage(error);
+  return NO_ANSWER_PATTERN.test(message)
+    ? "Could not reach the server. Check your connection and try again."
+    : message;
+}
+
+function getErrorMessage(error: unknown): string {
   if (!error) {
     return "An unknown error occurred.";
   }

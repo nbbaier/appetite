@@ -95,11 +95,13 @@ it("shows each saved change in place without another download", async () => {
 });
 
 it("shows a change only once it is saved, and never if it fails", async () => {
-  const consoleError = vi.spyOn(console, "error").mockReturnValue(undefined);
   const { result } = await renderLoaded([oldest]);
   const write = deferred<Recipe>();
+  const offline = new Error("offline");
   vi.mocked(recipeService.create).mockReturnValue(write.promise);
-  vi.mocked(recipeService.delete).mockRejectedValue(new Error("offline"));
+  vi.mocked(recipeService.update).mockRejectedValue(offline);
+  vi.mocked(recipeService.delete).mockRejectedValue(offline);
+  vi.mocked(bookmarkService.removeBookmark).mockRejectedValueOnce(offline);
 
   let adding = Promise.resolve();
   act(() => {
@@ -107,15 +109,19 @@ it("shows a change only once it is saved, and never if it fails", async () => {
   });
   expect(result.current.recipes).toEqual([oldest]);
   await act(async () => {
-    write.reject(new Error("offline"));
-    await adding;
+    write.reject(offline);
+    await expect(adding).rejects.toBe(offline);
   });
-  await act(() => result.current.deleteRecipe(oldest.id));
+  await act(async () => {
+    const { current } = result;
+    await expect(current.updateRecipe(oldest.id, {})).rejects.toBe(offline);
+    await expect(current.deleteRecipe(oldest.id)).rejects.toBe(offline);
+    await expect(current.toggleBookmark(oldest.id)).rejects.toBe(offline);
+  });
 
   expect(result.current.recipes).toEqual([oldest]);
   expect(result.current.bookmarkedRecipes).toEqual([oldest.id]);
   expect(getAll).toHaveBeenCalledTimes(1);
-  consoleError.mockRestore();
 });
 
 it("keeps changes saved while an older download is still running", async () => {
@@ -153,12 +159,31 @@ it("ignores an older download that arrives after a newer one", async () => {
 it("reloads after a delete that removed no row", async () => {
   const { result } = await renderLoaded([newest, oldest]);
   vi.mocked(recipeService.delete).mockResolvedValue(false);
+  let deleting = Promise.resolve(true);
   await act(async () => {
-    result.current.deleteRecipe(oldest.id);
+    deleting = result.current.deleteRecipe(oldest.id);
   });
   await act(async () => downloads[1].resolve([newest, oldest]));
+  expect(await deleting).toBe(false);
   expect(result.current.recipes).toEqual([newest, oldest]);
 });
+
+it.each([
+  ["keeps", "is still listed", [newest, oldest], oldest],
+  ["closes", "turns out to be gone", [newest], null],
+])(
+  "%s the open recipe if no row was deleted and it %s",
+  async (_verb, _state, latest, selected) => {
+    const { result } = await renderLoaded([newest, oldest]);
+    act(() => result.current.setSelectedRecipe(oldest));
+    vi.mocked(recipeService.delete).mockResolvedValue(false);
+    await act(async () => {
+      result.current.deleteRecipe(oldest.id);
+    });
+    await act(async () => downloads[1].resolve(latest));
+    expect(result.current.selectedRecipe).toEqual(selected);
+  }
+);
 
 it("retries a failed download after the next saved change", async () => {
   const consoleError = vi.spyOn(console, "error").mockReturnValue(undefined);
