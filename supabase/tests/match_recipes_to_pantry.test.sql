@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(10);
+SELECT plan(11);
 
 -- Unmatchable names keep these fixtures apart from any other recipes present.
 INSERT INTO auth.users (id, email) VALUES
@@ -15,6 +15,8 @@ INSERT INTO recipes (id, title) VALUES
   ('00000000-0000-4000-8000-000000000004', 'zz-match Tie'),
   ('00000000-0000-4000-8000-000000000003', 'zz-match Tie'),
   ('00000000-0000-4000-8000-000000000005', 'zz-match No ingredients');
+INSERT INTO recipes (id, title, user_id) VALUES
+  ('00000000-0000-4000-8000-000000000006', 'zz-own Recipe', '00000000-0000-4000-8000-0000000000b1');
 
 INSERT INTO recipe_ingredients (recipe_id, ingredient_name) VALUES
   ('00000000-0000-4000-8000-000000000001', 'ZZ-Egg'),
@@ -26,7 +28,8 @@ INSERT INTO recipe_ingredients (recipe_id, ingredient_name) VALUES
   ('00000000-0000-4000-8000-000000000003', 'zz-egg'),
   ('00000000-0000-4000-8000-000000000003', 'zz-milk'),
   ('00000000-0000-4000-8000-000000000004', 'zz-egg'),
-  ('00000000-0000-4000-8000-000000000004', 'zz-milk');
+  ('00000000-0000-4000-8000-000000000004', 'zz-milk'),
+  ('00000000-0000-4000-8000-000000000006', 'zz-egg');
 
 INSERT INTO ingredients (user_id, name) VALUES
   ('00000000-0000-4000-8000-0000000000a1', 'zz-EGG'),
@@ -49,8 +52,8 @@ SELECT results_eq(
     ('zz-match Full', 100.00, '[]'::jsonb),
     ('zz-match Tie', 50.00, '["zz-milk"]'::jsonb),
     ('zz-match Tie', 50.00, '["zz-milk"]'::jsonb),
-    ('zz-match Partial', 25.00, '["zz-Saffron", "zz-basil", "zz-Saffron"]'::jsonb)$$,
-  'scores ignore case, list missing names as stored, and skip recipes without ingredients'
+    ('zz-match Partial', 25.00, '["zz-basil", "zz-Saffron", "zz-Saffron"]'::jsonb)$$,
+  'scores ignore case, list missing names in name order, and skip recipes without ingredients'
 );
 
 SELECT results_eq(
@@ -114,6 +117,14 @@ SET LOCAL request.jwt.claims = '{"sub":"00000000-0000-4000-8000-0000000000b1","r
 SELECT is_empty(
   $$SELECT * FROM pg_temp.fixture_matches('00000000-0000-4000-8000-0000000000a1', 1, NULL)$$,
   'row-level security hides another user''s pantry'
+);
+
+SELECT results_eq(
+  $$SELECT recipe_title, missing_ingredients
+    FROM match_recipes_to_pantry('00000000-0000-4000-8000-0000000000b1', 0, NULL, NULL, 0)
+    WHERE recipe_title LIKE 'zz-own %'$$,
+  $$VALUES ('zz-own Recipe', '["zz-egg"]'::jsonb)$$,
+  'a user''s own recipe is matched too'
 );
 
 SELECT * FROM finish();

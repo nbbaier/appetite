@@ -1,14 +1,15 @@
 -- Migration: Speed up match_recipes_to_pantry
 --
--- Same signature, return type and results as before. The previous version built
--- the missing-ingredient JSON for every recipe and sorted every ingredient row
--- before returning one page. This version:
---   1. matches each distinct ingredient name against the pantry once,
---   2. scores recipes from integer counts,
+-- Same signature, return type and results as before. The previous version looked
+-- up ingredients recipe by recipe and built the missing-ingredient JSON for every
+-- recipe before returning one page. This version:
+--   1. scores all recipes from counts in one pass over recipe_ingredients,
+--   2. looks up titles only for recipes that pass the filters,
 --   3. builds the JSON only for the recipes on the requested page.
 --
--- recipe_id is now the final tie-break. Recipes with the same percentage and
--- title previously came back in arbitrary order, so pages could overlap.
+-- Two orders that used to depend on the query plan are now fixed: recipes with
+-- the same percentage and title are ordered by recipe_id, so pages cannot
+-- overlap, and missing ingredients are listed by name.
 
 CREATE OR REPLACE FUNCTION match_recipes_to_pantry(
   user_id UUID,
@@ -25,34 +26,36 @@ RETURNS TABLE (
 ) LANGUAGE plpgsql AS $$
 BEGIN
   RETURN QUERY
-  WITH pantry AS (
+  WITH pantry AS MATERIALIZED (
     -- A name held more than once counts once per pantry row, as it always has.
     SELECT LOWER(i.name) AS name, COUNT(*)::INT AS copies
     FROM ingredients i
     WHERE i.user_id = match_recipes_to_pantry.user_id
     GROUP BY LOWER(i.name)
   ),
-  matched_names AS MATERIALIZED (
-    SELECT names.ingredient_name, pantry.copies
-    FROM (SELECT DISTINCT ri.ingredient_name FROM recipe_ingredients ri) names
-    JOIN pantry ON pantry.name = LOWER(names.ingredient_name)
-  ),
   scores AS (
     SELECT
       ri.recipe_id AS id,
       ROUND(
-        COALESCE(SUM(mn.copies), 0)::NUMERIC / SUM(COALESCE(mn.copies, 1)) * 100,
+        COALESCE(SUM(pantry.copies), 0)::NUMERIC / SUM(COALESCE(pantry.copies, 1)) * 100,
         2
       ) AS percentage,
-      COUNT(*) - COUNT(mn.copies) AS missing_count
+      COUNT(*) - COUNT(pantry.copies) AS missing_count
     FROM recipe_ingredients ri
-    LEFT JOIN matched_names mn ON mn.ingredient_name = ri.ingredient_name
+    LEFT JOIN pantry ON pantry.name = LOWER(ri.ingredient_name)
     GROUP BY ri.recipe_id
   ),
   page AS (
     SELECT r.id, r.title, scores.percentage
     FROM scores
-    JOIN recipes r ON r.id = scores.id
+    CROSS JOIN LATERAL (
+      -- OFFSET 0 keeps this a primary-key lookup per remaining recipe. As a plain
+      -- join, the planner scans the whole recipes table a second time.
+      SELECT recipes.id, recipes.title
+      FROM recipes
+      WHERE recipes.id = scores.id
+      OFFSET 0
+    ) r
     WHERE scores.percentage >= min_match_percentage
       AND (max_missing_ingredients IS NULL OR scores.missing_count <= max_missing_ingredients)
     ORDER BY scores.percentage DESC, r.title, r.id
@@ -61,13 +64,11 @@ BEGIN
   SELECT page.id, page.title, page.percentage, COALESCE(missing.names, '[]'::jsonb)
   FROM page
   CROSS JOIN LATERAL (
-    -- NOT IN is null-safe here (ingredient_name is NOT NULL) and is hashed once
-    -- for the whole page. ctid keeps the names in stored order; recipe_ingredients
-    -- has no position column.
-    SELECT JSONB_AGG(ri.ingredient_name ORDER BY ri.ctid) AS names
+    -- NOT IN is null-safe here: ingredients.name is NOT NULL.
+    SELECT JSONB_AGG(ri.ingredient_name ORDER BY ri.ingredient_name) AS names
     FROM recipe_ingredients ri
     WHERE ri.recipe_id = page.id
-      AND ri.ingredient_name NOT IN (SELECT mn.ingredient_name FROM matched_names mn)
+      AND LOWER(ri.ingredient_name) NOT IN (SELECT pantry.name FROM pantry)
   ) missing
   ORDER BY page.percentage DESC, page.title, page.id;
 END;
