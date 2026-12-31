@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useTableChanges } from "../hooks/useTableChanges";
+import { type RowChange, useTableChanges } from "../hooks/useTableChanges";
 import { ingredientService } from "../lib/database";
 import { logError } from "../lib/errorUtils";
 import type { Ingredient } from "../types";
@@ -35,6 +35,24 @@ interface PantryContextType {
 
 const PantryContext = createContext<PantryContextType | undefined>(undefined);
 
+const byNewestFirst = (a: Ingredient, b: Ingredient) => {
+  if (a.created_at === b.created_at) {
+    return 0;
+  }
+  return a.created_at < b.created_at ? 1 : -1;
+};
+
+/** Replaces or adds rows, in the order a download has: newest first. */
+function withSavedRows(list: Ingredient[], saved: Ingredient[]): Ingredient[] {
+  const unplaced = new Map(saved.map((row) => [row.id, row]));
+  const updated = list.map((item) => {
+    const row = unplaced.get(item.id);
+    unplaced.delete(item.id);
+    return row ?? item;
+  });
+  return [...unplaced.values(), ...updated].sort(byNewestFirst);
+}
+
 export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -42,10 +60,50 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
+  const ingredientsRef = useRef(ingredients);
   // Loads are numbered so a slow, older response never replaces newer data.
   const latestLoadRef = useRef(0);
   const appliedLoadRef = useRef(0);
+  const failedLoadRef = useRef(0);
   const pendingLoadsRef = useRef(0);
+  // Rows saved while loads were pending. Loads up to `loadId` may lack them.
+  const savedDuringLoadsRef = useRef<{ loadId: number; rows: Ingredient[] }[]>(
+    []
+  );
+  // Newest response that may lack a saved row. Only used if the reload fails.
+  const fallbackRef = useRef<{ loadId: number; data: Ingredient[] } | null>(
+    null
+  );
+  // Goes up whenever a load ends or a saved row is applied.
+  const revisionRef = useRef(0);
+  // Ids are never reused, so a row deleted here can never come back.
+  const deletedIdsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    ingredientsRef.current = ingredients;
+  }, [ingredients]);
+
+  const showLoaded = useCallback((loadId: number, data: Ingredient[]) => {
+    appliedLoadRef.current = loadId;
+    setIngredients(data.filter((row) => !deletedIdsRef.current.has(row.id)));
+    setHasLoaded(true);
+  }, []);
+
+  // Runs once no load is pending: nothing better than the fallback will arrive.
+  const settleFallback = useCallback(() => {
+    const fallback = fallbackRef.current;
+    if (fallback && fallback.loadId > appliedLoadRef.current) {
+      const savedSince = savedDuringLoadsRef.current
+        .filter((saved) => saved.loadId >= fallback.loadId)
+        .map((saved) => saved.rows);
+      showLoaded(
+        fallback.loadId,
+        savedSince.reduce(withSavedRows, fallback.data)
+      );
+    }
+    fallbackRef.current = null;
+    savedDuringLoadsRef.current = [];
+  }, [showLoaded]);
 
   // Never turns `loading` on, so that the list stays on screen. The newest load
   // turns it off.
@@ -58,12 +116,16 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     pendingLoadsRef.current += 1;
     try {
       const data = await ingredientService.getAll(user.id);
-      if (loadId > appliedLoadRef.current) {
-        appliedLoadRef.current = loadId;
-        setIngredients(data);
-        setHasLoaded(true);
+      const mayLackSavedRow = savedDuringLoadsRef.current.some(
+        (saved) => saved.loadId >= loadId
+      );
+      if (!mayLackSavedRow && loadId > appliedLoadRef.current) {
+        showLoaded(loadId, data);
+      } else if (loadId > (fallbackRef.current?.loadId ?? 0)) {
+        fallbackRef.current = { loadId, data };
       }
     } catch (error) {
+      failedLoadRef.current = Math.max(failedLoadRef.current, loadId);
       if (loadId === latestLoadRef.current) {
         logError(
           new Error("Could not load your pantry. Please try again.", {
@@ -74,11 +136,15 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     } finally {
       pendingLoadsRef.current -= 1;
+      revisionRef.current += 1;
+      if (pendingLoadsRef.current === 0) {
+        settleFallback();
+      }
       if (loadId === latestLoadRef.current) {
         setLoading(false);
       }
     }
-  }, [user]);
+  }, [user, showLoaded, settleFallback]);
 
   const loadIngredients = useCallback(async () => {
     if (!user) {
@@ -88,21 +154,57 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     await refreshIngredients();
   }, [user, refreshIngredients]);
 
-  const applySavedIngredient = useCallback(
-    (saved: Ingredient) => {
-      setIngredients((current) =>
-        current.some((item) => item.id === saved.id)
-          ? current.map((item) => (item.id === saved.id ? saved : item))
-          : [saved, ...current]
-      );
-      if (pendingLoadsRef.current > 0) {
-        // A pending load may have read the table before this write: drop it, reload.
-        appliedLoadRef.current = latestLoadRef.current;
+  /**
+   * Shows rows that the server just returned. `revisionBefore` is the revision
+   * at the moment the write was sent: if it has changed since, the list may hold
+   * something newer than this response, and only a reload can tell.
+   */
+  const applySavedRows = useCallback(
+    (saved: Ingredient[], revisionBefore: number) => {
+      const isLoading = pendingLoadsRef.current > 0;
+      const mustReload =
+        isLoading ||
+        revisionRef.current !== revisionBefore ||
+        failedLoadRef.current > appliedLoadRef.current;
+      revisionRef.current += 1;
+      const rows = saved.filter((row) => !deletedIdsRef.current.has(row.id));
+      setIngredients((current) => withSavedRows(current, rows));
+      if (isLoading) {
+        savedDuringLoadsRef.current.push({
+          loadId: latestLoadRef.current,
+          rows,
+        });
+      }
+      if (mustReload) {
         refreshIngredients();
       }
     },
     [refreshIngredients]
   );
+
+  const applySavedIngredient = useCallback(
+    (saved: Ingredient) => applySavedRows([saved], revisionRef.current),
+    [applySavedRows]
+  );
+
+  // Recognises the live events of our own writes. When in doubt: false, reload.
+  const isAlreadyShown = useCallback((change: RowChange) => {
+    if (
+      pendingLoadsRef.current > 0 ||
+      failedLoadRef.current > appliedLoadRef.current
+    ) {
+      return false;
+    }
+    if (change.eventType === "DELETE") {
+      return deletedIdsRef.current.has(change.old.id ?? "");
+    }
+    // Every write gets a new updated_at. Compare for equality only: it is set
+    // when a write starts, so the later write can have the earlier time.
+    const { id, updated_at } = change.new;
+    return ingredientsRef.current.some(
+      (item) => item.id === id && item.updated_at === updated_at
+    );
+  }, []);
 
   const addIngredient = useCallback(
     async (
@@ -112,13 +214,14 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       try {
-        await ingredientService.create(ingredient);
-        await loadIngredients();
+        const revision = revisionRef.current;
+        const saved = await ingredientService.create(ingredient);
+        applySavedRows([saved], revision);
       } catch (error) {
         console.error("Error adding ingredient:", error);
       }
     },
-    [user, loadIngredients]
+    [user, applySavedRows]
   );
 
   const addIngredients = useCallback(
@@ -133,10 +236,11 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       // All or nothing: let a failure reach the caller, because it means that
       // none of the ingredients were saved.
-      await ingredientService.createMany(ingredientsToCreate);
-      await loadIngredients();
+      const revision = revisionRef.current;
+      const saved = await ingredientService.createMany(ingredientsToCreate);
+      applySavedRows(saved, revision);
     },
-    [user, loadIngredients]
+    [user, applySavedRows]
   );
 
   const updateIngredient = useCallback(
@@ -145,13 +249,14 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       try {
-        await ingredientService.update(id, updates);
-        await loadIngredients();
+        const revision = revisionRef.current;
+        const saved = await ingredientService.update(id, updates);
+        applySavedRows([saved], revision);
       } catch (error) {
         console.error("Error updating ingredient:", error);
       }
     },
-    [user, loadIngredients]
+    [user, applySavedRows]
   );
 
   const deleteIngredient = useCallback(
@@ -161,12 +266,16 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       try {
         await ingredientService.delete(id);
-        await loadIngredients();
+        deletedIdsRef.current.add(id);
+        setIngredients((current) => current.filter((item) => item.id !== id));
+        if (failedLoadRef.current > appliedLoadRef.current) {
+          refreshIngredients();
+        }
       } catch (error) {
         console.error("Error deleting ingredient:", error);
       }
     },
-    [user, loadIngredients]
+    [user, refreshIngredients]
   );
 
   useEffect(() => {
@@ -180,6 +289,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     column: "user_id",
     value: user?.id,
     onChange: refreshIngredients,
+    isAlreadyShown,
   });
 
   const contextValue = useMemo(

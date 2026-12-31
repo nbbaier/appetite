@@ -11,9 +11,12 @@ vi.mock("./AuthContext", () => ({
 // Mock ingredientService
 vi.mock("../lib/database", () => {
   const getAll = vi.fn().mockResolvedValue([{ id: "i1", name: "Flour" }]);
-  const create = vi.fn().mockResolvedValue(undefined);
-  const createMany = vi.fn().mockResolvedValue([]);
-  const update = vi.fn().mockResolvedValue(undefined);
+  const create = vi.fn().mockResolvedValue({ id: "i2", name: "Sugar" });
+  const createMany = vi.fn().mockResolvedValue([
+    { id: "i3", name: "Rice" },
+    { id: "i4", name: "Beans" },
+  ]);
+  const update = vi.fn().mockResolvedValue({ id: "i1", name: "Salt" });
   const del = vi.fn().mockResolvedValue(undefined);
   return {
     ingredientService: { getAll, create, createMany, update, delete: del },
@@ -127,46 +130,45 @@ describe("PantryContext", () => {
     expect(ingredientService.getAll).toHaveBeenCalledWith("user1");
   });
 
-  it("ingredient mutations call service and reload once per mutation", async () => {
+  it("shows ingredient mutations without downloading the pantry again", async () => {
     render(
       <PantryProvider>
         <TestComponent />
       </PantryProvider>
     );
-    // Add
+    const names = () =>
+      JSON.parse(screen.getByTestId("ingredients").textContent ?? "[]").map(
+        (item: { name: string }) => item.name
+      );
+    await waitFor(() => expect(names()).toEqual(["Flour"]));
+
     screen.getByText("Add").click();
-    await waitFor(() => {
-      expect(ingredientService.create).toHaveBeenCalled();
-      expect(ingredientService.getAll).toHaveBeenCalledTimes(2); // initial + after add
-    });
+    await waitFor(() => expect(names()).toEqual(["Sugar", "Flour"]));
+    expect(ingredientService.create).toHaveBeenCalledTimes(1);
 
-    // Add Batch
     screen.getByText("Add Batch").click();
-    await waitFor(() => {
-      expect(ingredientService.createMany).toHaveBeenCalledTimes(1); // one call for both rows
-      expect(ingredientService.getAll).toHaveBeenCalledTimes(3); // initial + add + batch
-    });
-
+    await waitFor(() =>
+      expect(names()).toEqual(["Rice", "Beans", "Sugar", "Flour"])
+    );
+    expect(ingredientService.createMany).toHaveBeenCalledTimes(1); // one call for both rows
     expect(ingredientService.createMany).toHaveBeenCalledWith([
       expect.objectContaining({ name: "Rice" }),
       expect.objectContaining({ name: "Beans" }),
     ]);
     expect(ingredientService.create).toHaveBeenCalledTimes(1); // only the single add
 
-    // Update
     screen.getByText("Update").click();
-    await waitFor(() => {
-      expect(ingredientService.update).toHaveBeenCalledWith("i1", {
-        name: "Salt",
-      });
-      expect(ingredientService.getAll).toHaveBeenCalledTimes(4);
+    await waitFor(() =>
+      expect(names()).toEqual(["Rice", "Beans", "Sugar", "Salt"])
+    );
+    expect(ingredientService.update).toHaveBeenCalledWith("i1", {
+      name: "Salt",
     });
-    // Delete
+
     screen.getByText("Delete").click();
-    await waitFor(() => {
-      expect(ingredientService.delete).toHaveBeenCalledWith("i1");
-      expect(ingredientService.getAll).toHaveBeenCalledTimes(5);
-    });
+    await waitFor(() => expect(names()).toEqual(["Rice", "Beans", "Sugar"]));
+    expect(ingredientService.delete).toHaveBeenCalledWith("i1");
+    expect(ingredientService.getAll).toHaveBeenCalledTimes(1); // initial load only
   });
 
   it("rejects a failed batch add and does not reload", async () => {
