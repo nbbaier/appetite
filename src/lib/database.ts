@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type {
   ChatMessage,
   Conversation,
@@ -53,8 +54,22 @@ export interface RecipeMatchResult {
   recipe_title: string;
 }
 
+// The first few rows of a query, plus how many rows matched in total
+export interface LimitedRows<T> {
+  rows: T[];
+  total: number;
+}
+
 // get_low_stock_ingredients filters by user but does not return user_id
 const lowStockRowSchema = ingredientSchema.omit({ user_id: true });
+
+// A failed count request can come back as a null count with no error
+const countSchema = z.number().int().nonnegative();
+
+const canCookSummarySchema = z.object({
+  total: countSchema,
+  recipes: z.array(recipeSchema),
+});
 
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
@@ -76,6 +91,19 @@ export function clearCache(key?: string): void {
 
 // Ingredient operations
 export const ingredientService = {
+  async count(userId: string): Promise<number> {
+    const { count, error } = await supabase
+      .from("ingredients")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+
+    if (error) {
+      throw error;
+    }
+
+    return validateOrThrow(countSchema, count);
+  },
+
   async getAll(userId: string): Promise<Ingredient[]> {
     const { data, error } = await supabase
       .from("ingredients")
@@ -166,21 +194,27 @@ export const ingredientService = {
     }
   },
 
-  async getExpiringSoon(userId: string, days = 7): Promise<Ingredient[]> {
-    const { data, error } = await supabase
+  async getExpiringSoon(
+    userId: string,
+    { days, limit }: { days: number; limit: number }
+  ): Promise<LimitedRows<Ingredient>> {
+    const { data, count, error } = await supabase
       .from("ingredients")
-      .select("*")
+      .select("*", { count: "exact" })
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
       .lte("expiration_date", calendarDateFromToday(days))
-      .order("expiration_date", { ascending: true });
+      .order("expiration_date", { ascending: true })
+      .limit(limit);
 
     if (error) {
       throw error;
     }
 
-    // Validate all returned ingredients
-    return validateArrayOrThrow(ingredientSchema, data || []);
+    return {
+      rows: validateArrayOrThrow(ingredientSchema, data || []),
+      total: validateOrThrow(countSchema, count),
+    };
   },
 
   async addOrUpdateFromShopping(
@@ -229,20 +263,29 @@ export const ingredientService = {
     });
   },
 
-  async getLowStockItems(userId: string): Promise<Ingredient[]> {
-    const { data, error } = await supabase.rpc("get_low_stock_ingredients", {
-      user_uuid: userId,
-    });
+  async getLowStockItems(
+    userId: string,
+    limit: number
+  ): Promise<LimitedRows<Ingredient>> {
+    const { data, count, error } = await supabase
+      .rpc(
+        "get_low_stock_ingredients",
+        { user_uuid: userId },
+        { count: "exact" }
+      )
+      .limit(limit);
 
     if (error) {
       throw error;
     }
 
-    // Validate all returned ingredients
-    return validateArrayOrThrow(lowStockRowSchema, data || []).map((row) => ({
-      ...row,
-      user_id: userId,
-    }));
+    return {
+      rows: validateArrayOrThrow(lowStockRowSchema, data || []).map((row) => ({
+        ...row,
+        user_id: userId,
+      })),
+      total: validateOrThrow(countSchema, count),
+    };
   },
 
   async updateStockThreshold(
@@ -270,6 +313,20 @@ export const ingredientService = {
 
 // Recipe operations
 export const recipeService = {
+  // Shared recipes plus the user's own
+  async count(userId: string): Promise<number> {
+    const { count, error } = await supabase
+      .from("recipes")
+      .select("id", { count: "exact", head: true })
+      .or(`user_id.is.null,user_id.eq.${userId}`);
+
+    if (error) {
+      throw error;
+    }
+
+    return validateOrThrow(countSchema, count);
+  },
+
   async getAll(): Promise<Recipe[]> {
     const { data, error } = await supabase
       .from("recipes")
@@ -351,6 +408,21 @@ export const recipeService = {
 
     // Validate all returned recipe instructions
     return validateArrayOrThrow(recipeInstructionSchema, data || []);
+  },
+
+  // Same matching rule as getCanCook, evaluated in the database against the
+  // signed-in user's whole pantry
+  async getCanCookSummary(limit: number): Promise<LimitedRows<Recipe>> {
+    const { data, error } = await supabase.rpc("get_can_cook_summary", {
+      recipe_limit: limit,
+    });
+
+    if (error) {
+      throw error;
+    }
+
+    const { recipes, total } = validateOrThrow(canCookSummarySchema, data);
+    return { rows: recipes, total };
   },
 
   async getCanCook(userIngredients: string[]): Promise<Recipe[]> {
@@ -759,6 +831,19 @@ export const shoppingListService = {
 
 // Leftover operations
 export const leftoverService = {
+  async count(userId: string): Promise<number> {
+    const { count, error } = await supabase
+      .from("leftovers")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+
+    if (error) {
+      throw error;
+    }
+
+    return validateOrThrow(countSchema, count);
+  },
+
   async getAll(userId: string): Promise<Leftover[]> {
     const { data, error } = await supabase
       .from("leftovers")
@@ -821,21 +906,27 @@ export const leftoverService = {
     }
   },
 
-  async getExpiringSoon(userId: string, days = 3): Promise<Leftover[]> {
-    const { data, error } = await supabase
+  async getExpiringSoon(
+    userId: string,
+    { days, limit }: { days: number; limit: number }
+  ): Promise<LimitedRows<Leftover>> {
+    const { data, count, error } = await supabase
       .from("leftovers")
-      .select("*")
+      .select("*", { count: "exact" })
       .eq("user_id", userId)
       .not("expiration_date", "is", null)
       .lte("expiration_date", calendarDateFromToday(days))
-      .order("expiration_date", { ascending: true });
+      .order("expiration_date", { ascending: true })
+      .limit(limit);
 
     if (error) {
       throw error;
     }
 
-    // Validate all returned leftovers
-    return validateArrayOrThrow(leftoverSchema, data || []);
+    return {
+      rows: validateArrayOrThrow(leftoverSchema, data || []),
+      total: validateOrThrow(countSchema, count),
+    };
   },
 
   async createFromRecipe(
