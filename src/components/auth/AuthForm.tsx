@@ -47,7 +47,12 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
     isSignUp ? signUpSchema : signInSchema
   ) as unknown as Resolver<SignUpFormData>;
 
-  const { register, handleSubmit, reset } = useForm<SignUpFormData>({
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<SignUpFormData>({
     resolver,
   });
 
@@ -145,6 +150,7 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
               <Input
                 disabled={loading}
                 {...register("fullName")}
+                error={errors.fullName?.message}
                 label="Full Name"
                 min={2}
                 name="fullName"
@@ -152,6 +158,7 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
             )}
             <Input
               disabled={loading}
+              error={errors.email?.message}
               label="Email"
               name="email"
               onBlur={register("email").onBlur}
@@ -161,6 +168,7 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
             />
             <Input
               disabled={loading}
+              error={errors.password?.message}
               label="Password"
               name="password"
               onBlur={register("password").onBlur}
@@ -171,6 +179,7 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
             {isSignUp && (
               <Input
                 disabled={loading}
+                error={errors.confirmPassword?.message}
                 label="Confirm Password"
                 name="confirmPassword"
                 onBlur={register("confirmPassword").onBlur}
@@ -181,7 +190,10 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
             )}
 
             {error && (
-              <div className="rounded-lg bg-destructive/15 p-3 text-destructive text-sm">
+              <div
+                className="rounded-lg bg-destructive/15 p-3 text-destructive text-sm"
+                role="alert"
+              >
                 {error}
               </div>
             )}

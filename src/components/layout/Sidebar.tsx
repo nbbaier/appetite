@@ -26,14 +26,17 @@ const navigation = [
 
 interface SidebarProps {
   onClose?: () => void;
+  /** True while the sidebar is showing as the mobile drawer. */
+  open?: boolean;
 }
 
-export function Sidebar({ onClose }: SidebarProps) {
-  // Accessibility: Focus trap for modal/drawer usage
+export function Sidebar({ onClose, open = false }: SidebarProps) {
+  // Focus is trapped only while the drawer is open. On wide screens the
+  // sidebar is part of the page, and Tab has to be able to leave it.
   const sidebarRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    if (!onClose) {
+    if (!open) {
       return;
     }
     const sidebar = sidebarRef.current;
@@ -84,7 +87,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     return () => {
       sidebar.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, [open]);
 
   return (
     <nav

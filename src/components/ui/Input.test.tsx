@@ -40,4 +40,11 @@ describe("Input", () => {
     const input = screen.getByRole("textbox");
     expect(input).toBeDisabled();
   });
+
+  it("shows an error under the field and ties it to the input", () => {
+    render(<Input error="Invalid email address" label="Email" />);
+    const input = screen.getByLabelText("Email");
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription("Invalid email address");
+  });
 });

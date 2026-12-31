@@ -33,7 +33,7 @@ function LayoutRaw({ children }: LayoutProps) {
             : "invisible -translate-x-full transition-[transform,visibility]"
         )}
       >
-        <Sidebar onClose={() => setSidebarOpen(false)} />
+        <Sidebar onClose={() => setSidebarOpen(false)} open={sidebarOpen} />
       </div>
 
       {/* Main content */}

@@ -41,3 +41,20 @@ it("closes after choosing a page", () => {
   fireEvent.click(screen.getByText("Pantry"));
   expect(drawer()).toHaveClass("invisible", "-translate-x-full");
 });
+
+it("lets Tab leave the sidebar while the drawer is closed", () => {
+  renderLayout();
+  const settings = screen.getByRole("link", { name: "Settings" });
+  settings.focus();
+  // fireEvent returns false when a handler called preventDefault.
+  expect(fireEvent.keyDown(settings, { key: "Tab" })).toBe(true);
+});
+
+it("keeps Tab inside the drawer while it is open", () => {
+  renderLayout();
+  fireEvent.click(screen.getByLabelText("Open menu"));
+  const settings = screen.getByRole("link", { name: "Settings" });
+  settings.focus();
+  expect(fireEvent.keyDown(settings, { key: "Tab" })).toBe(false);
+  expect(screen.getByLabelText("Close menu")).toHaveFocus();
+});
