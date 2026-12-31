@@ -1,5 +1,4 @@
 import debounce from "lodash.debounce";
-import throttle from "lodash.throttle";
 import { ListPlus, Plus, ShoppingCart } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +26,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
+import { useTableChanges } from "../hooks/useTableChanges";
 
 import {
   clearCache,
@@ -37,7 +37,6 @@ import {
   shoppingListService,
 } from "../lib/database";
 import { handleApiError, logError } from "../lib/errorUtils";
-import { supabase } from "../lib/supabase";
 import type {
   Ingredient,
   Recipe,
@@ -161,11 +160,6 @@ export function Shopping() {
     }
   }, [notify, user]);
 
-  const throttledRefreshData = useMemo(
-    () => throttle(() => loadData(), 1000),
-    [loadData]
-  );
-
   const loadListItems = useCallback(async () => {
     if (!selectedList) {
       return;
@@ -201,60 +195,36 @@ export function Shopping() {
   useEffect(
     () => () => {
       debouncedSetSearchTerm.cancel();
-      throttledRefreshData.cancel();
     },
-    [debouncedSetSearchTerm, throttledRefreshData]
+    [debouncedSetSearchTerm]
   );
 
-  useEffect(() => {
+  // Leaves `loading` alone, so that the lists stay on screen.
+  const refreshLists = useCallback(async () => {
     if (!user) {
       return;
     }
-    // Real-time subscription for shopping_lists
-    const channel = supabase
-      .channel("shopping-lists-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "shopping_lists",
-          filter: `user_id=eq.${user.id}`,
-        },
-        (_payload) => {
-          throttledRefreshData();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [user, throttledRefreshData]);
-
-  useEffect(() => {
-    if (!selectedList) {
-      return;
+    try {
+      const lists = await shoppingListService.getAllLists(user.id);
+      setToCache(`shoppingLists_${user.id}`, lists);
+      setShoppingLists(lists);
+    } catch (error) {
+      logError(error, "Shopping.refreshLists");
     }
-    // Real-time subscription for shopping_list_items in the selected list
-    const channel = supabase
-      .channel(`shopping-list-items-changes-${selectedList.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "shopping_list_items",
-          filter: `shopping_list_id=eq.${selectedList.id}`,
-        },
-        (_payload) => {
-          loadListItems();
-        }
-      )
-      .subscribe();
-    return () => {
-      channel.unsubscribe();
-    };
-  }, [selectedList, loadListItems]);
+  }, [user]);
+
+  useTableChanges({
+    table: "shopping_lists",
+    column: "user_id",
+    value: user?.id,
+    onChange: refreshLists,
+  });
+  useTableChanges({
+    table: "shopping_list_items",
+    column: "shopping_list_id",
+    value: selectedList?.id,
+    onChange: loadListItems,
+  });
 
   // Restore last selected list from localStorage on mount
   useEffect(() => {
