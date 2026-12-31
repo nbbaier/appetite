@@ -6,6 +6,7 @@ import {
   useReducer,
 } from "react";
 import type { Message } from "../components/ai/AIChat";
+import type { Recipe } from "../types";
 
 // Chat State Types
 export interface ChatState {
@@ -15,9 +16,16 @@ export interface ChatState {
   messages: Message[];
 }
 
+// Messages that arrive late name their conversation, and are dropped if the user
+// has since opened another one.
+interface ForConversation {
+  conversationId?: string | null;
+}
+
 export type ChatAction =
-  | { type: "SET_MESSAGES"; payload: Message[] }
-  | { type: "ADD_MESSAGE"; payload: Message }
+  | ({ type: "SET_MESSAGES"; payload: Message[] } & ForConversation)
+  | ({ type: "ADD_MESSAGE"; payload: Message } & ForConversation)
+  | { type: "SET_RECIPES"; payload: { id: string; recipes: Recipe[] } }
   | { type: "SET_INPUT"; payload: string }
   | { type: "SET_TYPING"; payload: boolean }
   | { type: "CLEAR_CONVERSATION" }
@@ -30,12 +38,30 @@ const initialState: ChatState = {
   activeConversationId: null,
 };
 
+const isForAnotherConversation = (
+  { conversationId }: ForConversation,
+  state: ChatState
+) => Boolean(conversationId) && conversationId !== state.activeConversationId;
+
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "SET_MESSAGES":
-      return { ...state, messages: action.payload };
+      return isForAnotherConversation(action, state)
+        ? state
+        : { ...state, messages: action.payload };
     case "ADD_MESSAGE":
-      return { ...state, messages: [...state.messages, action.payload] };
+      return isForAnotherConversation(action, state)
+        ? state
+        : { ...state, messages: [...state.messages, action.payload] };
+    case "SET_RECIPES":
+      return {
+        ...state,
+        messages: state.messages.map((message) =>
+          message.id === action.payload.id
+            ? { ...message, recipes: action.payload.recipes }
+            : message
+        ),
+      };
     case "SET_INPUT":
       return { ...state, inputValue: action.payload };
     case "SET_TYPING":
@@ -43,7 +69,16 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "CLEAR_CONVERSATION":
       return { ...state, messages: [] };
     case "SET_CONVERSATION":
-      return { ...state, activeConversationId: action.payload, messages: [] };
+      return {
+        ...state,
+        activeConversationId: action.payload,
+        messages: [],
+        // Leaving a conversation stops the reply it was waiting for.
+        isTyping:
+          state.isTyping &&
+          (state.activeConversationId === null ||
+            state.activeConversationId === action.payload),
+      };
     default:
       return state;
   }
