@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { bookmarkService, recipeService } from "../lib/database";
@@ -29,6 +30,28 @@ interface RecipeContextType {
   updateRecipe: (id: string, updates: Partial<Recipe>) => Promise<void>;
 }
 
+/** How a saved change affects a downloaded list. Must be safe to apply twice. */
+interface SavedChange {
+  bookmarks: (recipeIds: string[]) => string[];
+  recipes: (recipes: Recipe[]) => Recipe[];
+}
+
+const NO_CHANGE: SavedChange = {
+  bookmarks: (recipeIds) => recipeIds,
+  recipes: (recipes) => recipes,
+};
+
+// Same place as in recipeService.getAll: newest first.
+function insertRecipe(recipes: Recipe[], saved: Recipe): Recipe[] {
+  const others = recipes.filter((recipe) => recipe.id !== saved.id);
+  const savedAt = Date.parse(saved.created_at);
+  const index = others.findIndex(
+    (recipe) => Date.parse(recipe.created_at) <= savedAt
+  );
+  const position = index === -1 ? others.length : index;
+  return [...others.slice(0, position), saved, ...others.slice(position)];
+}
+
 const RecipeContext = createContext<RecipeContextType | undefined>(undefined);
 
 export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
@@ -46,27 +69,94 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     RecipeInstruction[]
   >([]);
 
-  const loadRecipes = useCallback(async () => {
-    setLoading(true);
+  // Loads are numbered so a slow, older response never replaces newer data.
+  const latestLoadRef = useRef(0);
+  const appliedLoadRef = useRef(0);
+  const pendingLoadsRef = useRef(0);
+  const lastLoadFailedRef = useRef(false);
+  const changesDuringLoadsRef = useRef<(SavedChange & { loadId: number })[]>(
+    []
+  );
+
+  // Never turns `loading` on. The newest load turns it off.
+  const refreshRecipes = useCallback(async () => {
+    latestLoadRef.current += 1;
+    const loadId = latestLoadRef.current;
+    pendingLoadsRef.current += 1;
+    // This load may have read the tables before these changes were saved.
+    const getChanges = () =>
+      changesDuringLoadsRef.current.filter((change) => change.loadId >= loadId);
     try {
       const data = await recipeService.getAll();
+      if (loadId < appliedLoadRef.current) {
+        return;
+      }
+      appliedLoadRef.current = loadId;
       // Only show public (user_id is null) or current user's recipes
       const filtered = data.filter(
         (r) => r.user_id === null || (user && r.user_id === user.id)
       );
-      setRecipes(filtered);
+      setRecipes(
+        getChanges().reduce((list, change) => change.recipes(list), filtered)
+      );
       if (user) {
         const bookmarks = await bookmarkService.getUserBookmarks(user.id);
-        setBookmarkedRecipes(bookmarks);
+        if (loadId === appliedLoadRef.current) {
+          setBookmarkedRecipes(
+            getChanges().reduce(
+              (ids, change) => change.bookmarks(ids),
+              bookmarks
+            )
+          );
+        }
       } else {
         setBookmarkedRecipes([]);
       }
+      lastLoadFailedRef.current = false;
     } catch (error) {
       console.error("Error loading recipes:", error);
+      // An older load that fails after a newer one succeeded does not matter.
+      if (loadId >= appliedLoadRef.current) {
+        lastLoadFailedRef.current = true;
+      }
     } finally {
-      setLoading(false);
+      pendingLoadsRef.current -= 1;
+      if (pendingLoadsRef.current === 0) {
+        changesDuringLoadsRef.current = [];
+      }
+      if (loadId === latestLoadRef.current) {
+        setLoading(false);
+      }
     }
   }, [user]);
+
+  const loadRecipes = useCallback(async () => {
+    setLoading(true);
+    await refreshRecipes();
+  }, [refreshRecipes]);
+
+  // Shows a change that the database has confirmed, without a new download.
+  const applySavedChange = useCallback(
+    (change: Partial<SavedChange>) => {
+      const { recipes: changeRecipes, bookmarks: changeBookmarks } = {
+        ...NO_CHANGE,
+        ...change,
+      };
+      setRecipes(changeRecipes);
+      setBookmarkedRecipes(changeBookmarks);
+      if (pendingLoadsRef.current > 0) {
+        changesDuringLoadsRef.current.push({
+          loadId: latestLoadRef.current,
+          recipes: changeRecipes,
+          bookmarks: changeBookmarks,
+        });
+      } else if (lastLoadFailedRef.current) {
+        // The rest of the list is missing or out of date.
+        refreshRecipes();
+      }
+    },
+    [refreshRecipes]
+  );
 
   const loadRecipeDetails = useCallback(async (recipe: Recipe) => {
     setSelectedRecipe(recipe);
@@ -93,58 +183,69 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         if (bookmarkedRecipes.includes(recipeId)) {
           await bookmarkService.removeBookmark(user.id, recipeId);
-          setBookmarkedRecipes((prev) => prev.filter((id) => id !== recipeId));
+          applySavedChange({
+            bookmarks: (ids) => ids.filter((id) => id !== recipeId),
+          });
         } else {
-          const wasAdded = await bookmarkService.addBookmark(user.id, recipeId);
-          if (wasAdded) {
-            setBookmarkedRecipes((prev) => [...prev, recipeId]);
-          } else {
-            setBookmarkedRecipes((prev) =>
-              prev.includes(recipeId) ? prev : [...prev, recipeId]
-            );
-          }
+          await bookmarkService.addBookmark(user.id, recipeId);
+          applySavedChange({
+            bookmarks: (ids) =>
+              ids.includes(recipeId) ? ids : [...ids, recipeId],
+          });
         }
       } catch (error) {
         console.error("Error toggling bookmark:", error);
       }
     },
-    [user, bookmarkedRecipes]
+    [user, bookmarkedRecipes, applySavedChange]
   );
 
   const addRecipe = useCallback(
     async (recipe: Omit<Recipe, "id" | "created_at" | "updated_at">) => {
       try {
-        await recipeService.create(recipe);
-        await loadRecipes();
+        const saved = await recipeService.create(recipe);
+        applySavedChange({ recipes: (list) => insertRecipe(list, saved) });
       } catch (error) {
         console.error("Error adding recipe:", error);
       }
     },
-    [loadRecipes]
+    [applySavedChange]
   );
 
   const updateRecipe = useCallback(
     async (id: string, updates: Partial<Recipe>) => {
       try {
-        await recipeService.update(id, updates);
-        await loadRecipes();
+        const saved = await recipeService.update(id, updates);
+        applySavedChange({
+          recipes: (list) =>
+            list.map((recipe) => (recipe.id === saved.id ? saved : recipe)),
+        });
       } catch (error) {
         console.error("Error updating recipe:", error);
       }
     },
-    [loadRecipes]
+    [applySavedChange]
   );
 
   const deleteRecipe = useCallback(
     async (id: string) => {
       try {
-        await recipeService.delete(id);
-        await loadRecipes();
+        const wasDeleted = await recipeService.delete(id);
+        if (!wasDeleted) {
+          // Already gone, or not ours to delete: only a reload can tell.
+          await loadRecipes();
+          return;
+        }
+        applySavedChange({
+          recipes: (list) => list.filter((recipe) => recipe.id !== id),
+          // The database deletes a recipe's bookmarks with it.
+          bookmarks: (ids) => ids.filter((recipeId) => recipeId !== id),
+        });
       } catch (error) {
         console.error("Error deleting recipe:", error);
       }
     },
-    [loadRecipes]
+    [loadRecipes, applySavedChange]
   );
 
   useEffect(() => {

@@ -73,16 +73,35 @@ const canCookSummarySchema = z.object({
 
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
+const _currentLoads = new Map<string, symbol>();
 export function getFromCache<T>(key: string): T | undefined {
   return _cache[key] as T | undefined;
 }
 export function setToCache<T>(key: string, value: T): void {
   _cache[key] = value;
 }
+/**
+ * Call before downloading data for the cache. The returned function stores the
+ * result, unless the key was cleared or loaded again in the meantime: the data
+ * may then be out of date. It returns whether the result was stored.
+ */
+export function startCacheLoad<T>(key: string): (value: T) => boolean {
+  const load = Symbol(key);
+  _currentLoads.set(key, load);
+  return (value) => {
+    if (_currentLoads.get(key) !== load) {
+      return false;
+    }
+    setToCache(key, value);
+    return true;
+  };
+}
 export function clearCache(key?: string): void {
   if (key) {
+    _currentLoads.delete(key);
     delete _cache[key];
   } else {
+    _currentLoads.clear();
     for (const k of Object.keys(_cache)) {
       delete _cache[k];
     }
@@ -507,12 +526,19 @@ export const recipeService = {
     return validateOrThrow(recipeSchema, data);
   },
 
-  async delete(id: string): Promise<void> {
-    const { error } = await supabase.from("recipes").delete().eq("id", id);
+  // Returns false when no row was deleted, which is not an error to PostgREST
+  async delete(id: string): Promise<boolean> {
+    const { data, error } = await supabase
+      .from("recipes")
+      .delete()
+      .eq("id", id)
+      .select("id");
 
     if (error) {
       throw error;
     }
+
+    return data.length > 0;
   },
 
   async getRecipeMatchesForPantry(

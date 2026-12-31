@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
-import { getFromCache, recipeService, setToCache } from "../lib/database";
+import { getFromCache, recipeService, startCacheLoad } from "../lib/database";
 import type { Recipe } from "../types";
 
 /**
@@ -31,8 +31,9 @@ export function useRecipePicker() {
     try {
       let allRecipes = getFromCache<Recipe[]>(cacheKey);
       if (!allRecipes) {
+        const store = startCacheLoad<Recipe[]>(cacheKey);
         allRecipes = await recipeService.getAll();
-        setToCache(cacheKey, allRecipes);
+        store(allRecipes);
       }
       setRecipes(allRecipes);
       setStatus("ready");
