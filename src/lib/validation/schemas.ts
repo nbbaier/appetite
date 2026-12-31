@@ -22,6 +22,23 @@ const nullableColumn = <T extends z.ZodType>(schema: T) =>
   schema.nullish().transform((value) => value ?? undefined);
 
 /**
+ * Columns with a default still allow an explicit null. Row schemas read that
+ * null as the column's default.
+ */
+const defaultedColumn = <T extends z.ZodType>(
+  schema: T,
+  columnDefault: z.output<T>
+) => schema.nullish().transform((value) => value ?? columnDefault);
+
+/**
+ * Saved items can have quantity 0 or no unit, so edits have to accept both.
+ */
+const savedAmountFields = {
+  quantity: nonNegativeNumberSchema,
+  unit: z.string().max(50, "Unit name too long").trim(),
+};
+
+/**
  * Ingredient Schema
  */
 const ingredientFields = z.object({
@@ -52,11 +69,13 @@ const ingredientFields = z.object({
 
 // Database rows are looser than user input: columns can be null, empty or zero.
 export const ingredientSchema = ingredientFields.extend({
-  quantity: nonNegativeNumberSchema,
-  unit: z.string(),
+  name: z.string(),
+  quantity: defaultedColumn(z.number(), 0),
+  unit: defaultedColumn(z.string(), ""),
+  category: defaultedColumn(z.string(), "Other"),
   expiration_date: nullableColumn(calendarDateSchema),
   notes: nullableColumn(z.string()),
-  low_stock_threshold: nullableColumn(nonNegativeNumberSchema),
+  low_stock_threshold: nullableColumn(z.number()),
 });
 
 export const ingredientInsertSchema = ingredientFields.omit({
@@ -65,9 +84,12 @@ export const ingredientInsertSchema = ingredientFields.omit({
   updated_at: true,
 });
 
-export const ingredientUpdateSchema = ingredientInsertSchema.partial().omit({
-  user_id: true,
-});
+export const ingredientUpdateSchema = ingredientInsertSchema
+  .extend(savedAmountFields)
+  .partial()
+  .omit({
+    user_id: true,
+  });
 
 /**
  * Recipe Schema
@@ -85,7 +107,10 @@ const recipeFields = z.object({
     .min(1, "Recipe description is required")
     .max(5000, "Recipe description too long")
     .trim(),
-  image_url: z.string().url("Invalid image URL").optional(),
+  // The form submits "" for a recipe without an image; the column stores "" too.
+  image_url: z
+    .union([z.literal(""), z.string().url("Invalid image URL")])
+    .optional(),
   prep_time: nonNegativeNumberSchema,
   cook_time: nonNegativeNumberSchema,
   servings: positiveNumberSchema.int("Servings must be a whole number"),
@@ -99,8 +124,13 @@ const recipeFields = z.object({
 export const recipeSchema = recipeFields.extend({
   // Shared recipes have no owner.
   user_id: uuidSchema.nullable(),
-  description: z.string(),
-  image_url: nullableColumn(z.string()),
+  title: z.string(),
+  description: defaultedColumn(z.string(), ""),
+  image_url: defaultedColumn(z.string(), ""),
+  prep_time: defaultedColumn(z.number(), 0),
+  cook_time: defaultedColumn(z.number(), 0),
+  servings: defaultedColumn(z.number(), 1),
+  difficulty: defaultedColumn(recipeFields.shape.difficulty, "Easy"),
   cuisine_type: nullableColumn(z.string()),
 });
 
@@ -120,13 +150,9 @@ export const recipeUpdateSchema = recipeInsertSchema.partial().omit({
 export const recipeIngredientSchema = z.object({
   id: uuidSchema,
   recipe_id: uuidSchema,
-  ingredient_name: z
-    .string()
-    .min(1, "Ingredient name is required")
-    .max(255, "Ingredient name too long")
-    .trim(),
-  quantity: nonNegativeNumberSchema,
-  unit: z.string(),
+  ingredient_name: z.string(),
+  quantity: defaultedColumn(z.number(), 0),
+  unit: defaultedColumn(z.string(), ""),
   notes: nullableColumn(z.string()),
 });
 
@@ -136,12 +162,8 @@ export const recipeIngredientSchema = z.object({
 export const recipeInstructionSchema = z.object({
   id: uuidSchema,
   recipe_id: uuidSchema,
-  step_number: positiveNumberSchema.int("Step number must be a whole number"),
-  instruction: z
-    .string()
-    .min(1, "Instruction is required")
-    .max(2000, "Instruction too long")
-    .trim(),
+  step_number: z.number(),
+  instruction: z.string(),
 });
 
 /**
@@ -162,6 +184,7 @@ const shoppingListFields = z.object({
 
 // Database rows are looser than user input: columns can be null, empty or zero.
 export const shoppingListSchema = shoppingListFields.extend({
+  name: z.string(),
   description: nullableColumn(z.string()),
 });
 
@@ -208,7 +231,11 @@ const shoppingListItemFields = z.object({
 
 // Database rows are looser than user input: columns can be null, empty or zero.
 export const shoppingListItemSchema = shoppingListItemFields.extend({
-  unit: z.string(),
+  name: z.string(),
+  quantity: defaultedColumn(z.number(), 1),
+  unit: defaultedColumn(z.string(), ""),
+  category: defaultedColumn(z.string(), "Other"),
+  is_purchased: defaultedColumn(z.boolean(), false),
   notes: nullableColumn(z.string()),
   recipe_id: nullableColumn(uuidSchema),
 });
@@ -220,6 +247,7 @@ export const shoppingListItemInsertSchema = shoppingListItemFields.omit({
 });
 
 export const shoppingListItemUpdateSchema = shoppingListItemInsertSchema
+  .extend(savedAmountFields)
   .partial()
   .omit({
     shopping_list_id: true,
@@ -228,7 +256,7 @@ export const shoppingListItemUpdateSchema = shoppingListItemInsertSchema
 /**
  * User Profile Schema
  */
-export const userProfileSchema = z.object({
+const userProfileFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
   full_name: z
@@ -236,7 +264,7 @@ export const userProfileSchema = z.object({
     .min(1, "Full name is required")
     .max(255, "Full name too long")
     .trim(),
-  bio: z.string().max(1000, "Bio too long").trim().optional().default(""),
+  bio: z.string().max(1000, "Bio too long").trim(),
   avatar_color: z
     .string()
     .regex(/^#[0-9A-Fa-f]{6}$/, "Invalid color format (use #RRGGBB)"),
@@ -246,7 +274,15 @@ export const userProfileSchema = z.object({
   updated_at: dateStringSchema,
 });
 
-const userProfileInsertSchema = userProfileSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const userProfileSchema = userProfileFields.extend({
+  full_name: defaultedColumn(z.string(), ""),
+  bio: defaultedColumn(z.string(), ""),
+  avatar_color: defaultedColumn(z.string(), "#10B981"),
+  onboarding_completed: defaultedColumn(z.boolean(), false),
+});
+
+const userProfileInsertSchema = userProfileFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -259,12 +295,12 @@ export const userProfileUpdateSchema = userProfileInsertSchema.partial().omit({
 /**
  * User Preferences Schema
  */
-export const userPreferencesSchema = z.object({
+const userPreferencesFields = z.object({
   id: uuidSchema,
   user_id: uuidSchema,
-  dietary_restrictions: z.array(z.string().max(100)).default([]),
-  allergies: z.array(z.string().max(100)).default([]),
-  preferred_cuisines: z.array(z.string().max(100)).default([]),
+  dietary_restrictions: z.array(z.string().max(100)),
+  allergies: z.array(z.string().max(100)),
+  preferred_cuisines: z.array(z.string().max(100)),
   cooking_skill_level: z.enum([
     "Beginner",
     "Intermediate",
@@ -273,17 +309,36 @@ export const userPreferencesSchema = z.object({
   ]),
   measurement_units: z.enum(["Metric", "Imperial"]),
   family_size: positiveNumberSchema.int("Family size must be a whole number"),
-  kitchen_equipment: z.array(z.string().max(100)).default([]),
+  kitchen_equipment: z.array(z.string().max(100)),
   created_at: dateStringSchema,
   updated_at: dateStringSchema,
-  notification_enabled: z.boolean().default(true),
+  notification_enabled: z.boolean(),
   expiration_threshold_days: positiveNumberSchema
     .int("Expiration threshold must be a whole number")
     .max(365, "Expiration threshold too high"),
   inventory_threshold: nonNegativeNumberSchema,
 });
 
-const userPreferencesInsertSchema = userPreferencesSchema.omit({
+// Database rows are looser than user input: columns can be null, empty or zero.
+export const userPreferencesSchema = userPreferencesFields.extend({
+  dietary_restrictions: defaultedColumn(z.array(z.string()), []),
+  allergies: defaultedColumn(z.array(z.string()), []),
+  preferred_cuisines: defaultedColumn(z.array(z.string()), []),
+  cooking_skill_level: defaultedColumn(
+    userPreferencesFields.shape.cooking_skill_level,
+    "Beginner"
+  ),
+  measurement_units: defaultedColumn(
+    userPreferencesFields.shape.measurement_units,
+    "Metric"
+  ),
+  family_size: defaultedColumn(z.number(), 2),
+  kitchen_equipment: defaultedColumn(z.array(z.string()), []),
+  expiration_threshold_days: z.number(),
+  inventory_threshold: z.number(),
+});
+
+const userPreferencesInsertSchema = userPreferencesFields.omit({
   id: true,
   created_at: true,
   updated_at: true,
@@ -321,8 +376,9 @@ const leftoverFields = z.object({
 
 // Database rows are looser than user input: columns can be null, empty or zero.
 export const leftoverSchema = leftoverFields.extend({
-  quantity: nonNegativeNumberSchema,
-  unit: z.string(),
+  name: z.string(),
+  quantity: defaultedColumn(z.number(), 0),
+  unit: defaultedColumn(z.string(), ""),
   expiration_date: nullableColumn(calendarDateSchema),
   source_recipe_id: nullableColumn(uuidSchema),
   notes: nullableColumn(z.string()),
@@ -334,9 +390,12 @@ export const leftoverInsertSchema = leftoverFields.omit({
   updated_at: true,
 });
 
-export const leftoverUpdateSchema = leftoverInsertSchema.partial().omit({
-  user_id: true,
-});
+export const leftoverUpdateSchema = leftoverInsertSchema
+  .extend(savedAmountFields)
+  .partial()
+  .omit({
+    user_id: true,
+  });
 
 /**
  * Conversation Schema
@@ -373,6 +432,8 @@ export const chatMessageSchema = z.object({
     .trim(),
   timestamp: dateStringSchema,
   suggestions: z.array(z.string().max(500)).nullable().optional(),
+  // Copies of stored recipes, including shared ones without an owner, so these
+  // follow the row rules on insert as well.
   recipes: z.array(recipeSchema).nullable().optional(),
 });
 
