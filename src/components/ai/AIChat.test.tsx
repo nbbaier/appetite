@@ -85,6 +85,13 @@ async function renderChat(messages = history) {
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      disconnect = vi.fn();
+      observe = vi.fn();
+    }
+  );
   fetchMock.mockImplementation(async () => reply({ message: "Try soup" }));
   vi.mocked(conversationService.getAll).mockResolvedValue(conversations);
   vi.mocked(ingredientService.getAll).mockResolvedValue([]);
