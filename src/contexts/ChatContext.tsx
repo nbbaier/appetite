@@ -10,7 +10,6 @@ import type { Message } from "../components/ai/AIChat";
 // Chat State Types
 export interface ChatState {
   activeConversationId: string | null;
-  inputValue: string;
   isTyping: boolean;
   messages: Message[];
 }
@@ -18,14 +17,12 @@ export interface ChatState {
 export type ChatAction =
   | { type: "SET_MESSAGES"; payload: Message[] }
   | { type: "ADD_MESSAGE"; payload: Message }
-  | { type: "SET_INPUT"; payload: string }
   | { type: "SET_TYPING"; payload: boolean }
   | { type: "CLEAR_CONVERSATION" }
   | { type: "SET_CONVERSATION"; payload: string | null };
 
 const initialState: ChatState = {
   messages: [],
-  inputValue: "",
   isTyping: false,
   activeConversationId: null,
 };
@@ -36,8 +33,6 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return { ...state, messages: action.payload };
     case "ADD_MESSAGE":
       return { ...state, messages: [...state.messages, action.payload] };
-    case "SET_INPUT":
-      return { ...state, inputValue: action.payload };
     case "SET_TYPING":
       return { ...state, isTyping: action.payload };
     case "CLEAR_CONVERSATION":

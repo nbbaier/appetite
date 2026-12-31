@@ -932,6 +932,9 @@ export const userPreferencesService = {
       if (error) {
         throw error;
       }
+      if (!data) {
+        return null;
+      }
       return validateOrThrow(userPreferencesSchema, data);
     } catch (error: unknown) {
       if (

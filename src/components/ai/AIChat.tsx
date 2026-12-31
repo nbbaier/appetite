@@ -21,6 +21,7 @@ import {
   useChatDispatch,
 } from "../../contexts/ChatContext";
 import { useNotification } from "../../contexts/NotificationContext";
+import { useStickToBottom } from "../../hooks/useStickToBottom";
 import {
   chatMessageService,
   conversationService,
@@ -131,6 +132,7 @@ function AIChat() {
   const [userPreferences, setUserPreferences] =
     useState<UserPreferences | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const scrollToBottom = useStickToBottom(scrollAreaRef);
   const composerRef = useRef<ChatComposerHandle>(null);
   const [error, setError] = useState<APIError | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
@@ -246,18 +248,6 @@ function AIChat() {
       loadMessages(activeConversationId);
     }
   }, [activeConversationId, loadMessages]);
-
-  useEffect(() => {
-    // Scroll to bottom when new messages are added
-    if (scrollAreaRef.current) {
-      const scrollElement = scrollAreaRef.current.querySelector(
-        "[data-radix-scroll-area-viewport]"
-      );
-      if (scrollElement) {
-        scrollElement.scrollTop = scrollElement.scrollHeight;
-      }
-    }
-  }, []);
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
   const generateAIResponse = async (userMessage: string): Promise<Message> => {
@@ -415,6 +405,7 @@ function AIChat() {
   };
 
   const handleSendMessage = async (text: string) => {
+    scrollToBottom();
     const userMsg: Message = {
       id: Date.now().toString(),
       type: "user",
