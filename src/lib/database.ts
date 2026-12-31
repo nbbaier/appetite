@@ -139,6 +139,34 @@ export const ingredientService = {
     return validateOrThrow(ingredientSchema, data);
   },
 
+  /**
+   * Inserts all ingredients in one statement, so the batch is all or nothing:
+   * if any row is invalid or rejected, none are saved.
+   */
+  async createMany(
+    ingredients: Omit<Ingredient, "id" | "created_at" | "updated_at">[]
+  ): Promise<Ingredient[]> {
+    const validatedInputs = validateArrayOrThrow(
+      ingredientInsertSchema,
+      ingredients
+    );
+
+    // A bulk insert writes the union of all rows' columns. Without
+    // defaultToNull: false, a row lacking a column that another row sets would
+    // get null instead of the column default.
+    const { data, error } = await supabase
+      .from("ingredients")
+      .insert(validatedInputs, { defaultToNull: false })
+      .select();
+
+    if (error) {
+      throw error;
+    }
+
+    // Validate output data
+    return validateArrayOrThrow(ingredientSchema, data || []);
+  },
+
   async update(id: string, updates: Partial<Ingredient>): Promise<Ingredient> {
     // Validate input data
     const validatedUpdates = validateOrThrow(ingredientUpdateSchema, updates);
@@ -1015,6 +1043,9 @@ export const userPreferencesService = {
       if (error) {
         throw error;
       }
+      if (!data) {
+        return null;
+      }
       return validateOrThrow(userPreferencesSchema, data);
     } catch (error: unknown) {
       if (
@@ -1059,7 +1090,9 @@ export const userPreferencesService = {
 
     const { data, error } = await supabase
       .from("user_preferences")
-      .upsert(dataToUpsert)
+      // The row is unique per user. Without this, upsert matches on the primary
+      // key, which is not sent, and always tries to insert a second row.
+      .upsert(dataToUpsert, { onConflict: "user_id" })
       .select()
       .single();
 

@@ -6,32 +6,52 @@ import {
   Routes,
 } from "react-router-dom";
 import { Toaster } from "sonner";
-import { ProtectedLayout } from "./components/layout/ProtectedLayout";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
 import LandingPage from "./pages/LandingPage";
 
-const Assistant = lazy(() =>
-  import("./pages/Assistant").then((m) => ({ default: m.Assistant }))
-);
-const Dashboard = lazy(() =>
-  import("./pages/Dashboard").then((m) => ({ default: m.Dashboard }))
-);
-const Leftovers = lazy(() =>
-  import("./pages/Leftovers").then((m) => ({ default: m.Leftovers }))
-);
-const Pantry = lazy(() =>
-  import("./pages/Pantry").then((m) => ({ default: m.Pantry }))
-);
-const Recipes = lazy(() =>
-  import("./pages/Recipes").then((m) => ({ default: m.Recipes }))
-);
-const Settings = lazy(() =>
-  import("./pages/Settings").then((m) => ({ default: m.Settings }))
-);
-const Shopping = lazy(() =>
-  import("./pages/Shopping").then((m) => ({ default: m.Shopping }))
-);
+const loadAssistant = () =>
+  import("./pages/Assistant").then((m) => ({ default: m.Assistant }));
+const loadDashboard = () =>
+  import("./pages/Dashboard").then((m) => ({ default: m.Dashboard }));
+const loadLeftovers = () =>
+  import("./pages/Leftovers").then((m) => ({ default: m.Leftovers }));
+const loadPantry = () =>
+  import("./pages/Pantry").then((m) => ({ default: m.Pantry }));
+const loadRecipes = () =>
+  import("./pages/Recipes").then((m) => ({ default: m.Recipes }));
+const loadSettings = () =>
+  import("./pages/Settings").then((m) => ({ default: m.Settings }));
+const loadShopping = () =>
+  import("./pages/Shopping").then((m) => ({ default: m.Shopping }));
+
+const Assistant = lazy(loadAssistant);
+const Dashboard = lazy(loadDashboard);
+const Leftovers = lazy(loadLeftovers);
+const Pantry = lazy(loadPantry);
+const Recipes = lazy(loadRecipes);
+const Settings = lazy(loadSettings);
+const Shopping = lazy(loadShopping);
+
+const PAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+  "/assistant": loadAssistant,
+  "/leftovers": loadLeftovers,
+  "/pantry": loadPantry,
+  "/recipes": loadRecipes,
+  "/settings": loadSettings,
+  "/shopping": loadShopping,
+};
+
+const ProtectedLayout = lazy(() => {
+  // The page only renders once the layout has loaded. Start both downloads now
+  // so the page chunk does not wait for the layout chunk. Other paths (such as
+  // /signin) lead to the dashboard. A failed page import surfaces when it renders.
+  const loadPage = PAGE_LOADERS[window.location.pathname] ?? loadDashboard;
+  loadPage().catch(() => undefined);
+  return import("./components/layout/ProtectedLayout").then((m) => ({
+    default: m.ProtectedLayout,
+  }));
+});
 const Signup = lazy(() => import("./pages/Signup"));
 const Signin = lazy(() => import("./pages/Signin"));
 
