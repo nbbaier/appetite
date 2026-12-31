@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { cn } from "../../lib/utils";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 
@@ -23,8 +24,14 @@ function LayoutRaw({ children }: LayoutProps) {
 
       {/* Sidebar */}
       <div
-        className={`fixed inset-y-0 left-0 z-modal w-64 transform transition-transform duration-200 ease-out lg:relative lg:translate-x-0 pb-[env(safe-area-inset-bottom)]${sidebarOpen ? "translate-x-0" : "-translate-x-full"}
-			`}
+        className={cn(
+          "fixed inset-y-0 left-0 z-modal w-64 transform pb-[env(safe-area-inset-bottom)] duration-200 ease-out lg:visible lg:relative lg:translate-x-0",
+          // Closed links are invisible too, so that Tab skips them. Only closing
+          // animates visibility: the sidebar takes focus as soon as it opens.
+          sidebarOpen
+            ? "translate-x-0 transition-transform"
+            : "invisible -translate-x-full transition-[transform,visibility]"
+        )}
       >
         <Sidebar onClose={() => setSidebarOpen(false)} />
       </div>
