@@ -1,15 +1,15 @@
 import { useState } from "react";
+import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
 import { getFromCache, recipeService, setToCache } from "../lib/database";
 import type { Recipe } from "../types";
-
-const RECIPES_CACHE_KEY = "recipes_all";
 
 /**
  * Recipes for the "Add from Recipe" modal, loaded on demand. It also waits for
  * the pantry, because the modal only adds what the user does not already have.
  */
 export function useRecipePicker() {
+  const { user } = useAuth();
   const {
     loading: pantryLoading,
     hasLoaded: pantryLoaded,
@@ -19,6 +19,8 @@ export function useRecipePicker() {
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">(
     "idle"
   );
+  // Per user: the cache outlives a sign-out in the same tab.
+  const cacheKey = `recipes_all_${user?.id}`;
   const pantryFailed = !(pantryLoaded || pantryLoading);
 
   const loadRecipes = async () => {
@@ -27,10 +29,10 @@ export function useRecipePicker() {
     }
     setStatus("loading");
     try {
-      let allRecipes = getFromCache<Recipe[]>(RECIPES_CACHE_KEY);
+      let allRecipes = getFromCache<Recipe[]>(cacheKey);
       if (!allRecipes) {
         allRecipes = await recipeService.getAll();
-        setToCache(RECIPES_CACHE_KEY, allRecipes);
+        setToCache(cacheKey, allRecipes);
       }
       setRecipes(allRecipes);
       setStatus("ready");

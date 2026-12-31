@@ -5,14 +5,15 @@ import {
   Heart,
   Lightbulb,
   Package,
-  Pencil,
-  Send,
-  Trash,
-  User,
   Utensils,
 } from "lucide-react";
-import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import {
   ChatProvider,
@@ -29,11 +30,13 @@ import {
 } from "../../lib/database";
 import { handleApiError } from "../../lib/errorUtils";
 import type { Conversation, Recipe, UserPreferences } from "../../types";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 
-import { MessageContent, WELCOME_MESSAGE_ID } from "./MessageContent";
+import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
+import { ConversationBar } from "./ConversationBar";
+import { WELCOME_MESSAGE_ID } from "./MessageContent";
+import { MessageRow } from "./MessageRow";
 
 export interface Message {
   content: string;
@@ -44,7 +47,7 @@ export interface Message {
   type: "user" | "ai";
 }
 
-interface APIError {
+export interface APIError {
   code: string;
   details?: unknown;
   message: string;
@@ -113,16 +116,16 @@ function AIChat() {
   const { user } = useAuth();
   const chatState = useChat();
   const dispatch = useChatDispatch();
-  const { messages, inputValue, isTyping, activeConversationId } = chatState;
+  const { messages, isTyping, activeConversationId } = chatState;
 
-  const [_conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
   const [_loadingConversations, setLoadingConversations] = useState(false);
   const [_loadingMessages, setLoadingMessages] = useState(false);
   const { ingredients: userIngredients } = usePantry();
   const [userPreferences, setUserPreferences] =
     useState<UserPreferences | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
   const [error, setError] = useState<APIError | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const { notify } = useNotification();
@@ -230,14 +233,6 @@ function AIChat() {
       loadMessages(activeConversationId);
     }
   }, [activeConversationId, loadMessages]);
-
-  // Auto-resize textarea based on content
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
-    }
-  }, []);
 
   useEffect(() => {
     // Scroll to bottom when new messages are added
@@ -406,11 +401,7 @@ function AIChat() {
     }
   };
 
-  const handleSendMessage = async (messageText?: string) => {
-    const text = messageText || inputValue.trim();
-    if (!text) {
-      return;
-    }
+  const handleSendMessage = async (text: string) => {
     const userMsg: Message = {
       id: Date.now().toString(),
       type: "user",
@@ -418,7 +409,7 @@ function AIChat() {
       timestamp: new Date(),
     };
     dispatch({ type: "ADD_MESSAGE", payload: userMsg });
-    dispatch({ type: "SET_INPUT", payload: "" });
+    composerRef.current?.setDraft("");
     dispatch({ type: "SET_TYPING", payload: true });
     setLastUserMessage(text);
     if (activeConversationId) {
@@ -450,158 +441,24 @@ function AIChat() {
     }
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSendMessage();
-    }
-    // Allow Shift+Enter for new lines (default textarea behavior)
-  };
-
-  const formatTime = (date: Date) =>
-    date.toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  // Memoized rows need a callback that never changes but always sends with the
+  // latest messages and pantry data.
+  const latestSendRef = useRef(handleSendMessage);
+  useLayoutEffect(() => {
+    latestSendRef.current = handleSendMessage;
+  });
+  const sendSuggestion = useCallback((text: string) => {
+    latestSendRef.current(text);
+  }, []);
 
   return (
     <div className="mx-auto flex h-[calc(100vh-200px)] max-w-4xl flex-col">
-      {/* Conversation Selector Header */}
-      <div className="flex items-center gap-2 overflow-x-auto border-border border-b bg-white px-4 py-2">
-        <Button
-          className="shrink-0"
-          onClick={async () => {
-            if (!user) {
-              return;
-            }
-            try {
-              const newConv = await conversationService.create(user.id, null);
-              setConversations((prev) => [newConv, ...prev]);
-              dispatch({ type: "SET_CONVERSATION", payload: newConv.id });
-              dispatch({ type: "SET_MESSAGES", payload: [] });
-            } catch (err) {
-              setError({
-                code: "conversation_create_error",
-                message: handleApiError(err),
-              });
-              notify(handleApiError(err), { type: "error" });
-            }
-          }}
-          variant="outline"
-        >
-          + New Conversation
-        </Button>
-        <div className="flex gap-2 overflow-x-auto">
-          {_conversations.map((conv: Conversation, idx: number) => (
-            <div className="group relative flex items-center" key={conv.id}>
-              <Button
-                className={`shrink-0 ${conv.id === activeConversationId ? "font-bold" : ""}`}
-                onClick={() =>
-                  dispatch({ type: "SET_CONVERSATION", payload: conv.id })
-                }
-                variant={
-                  conv.id === activeConversationId ? "default" : "outline"
-                }
-              >
-                {conv.title || "Untitled"}
-                <span className="ml-2 text-gray-400 text-xs">
-                  {new Date(conv.updated_at).toLocaleDateString()}
-                </span>
-              </Button>
-              <button
-                className="absolute top-1/2 right-10 -translate-y-1/2 p-1 opacity-0 transition-opacity group-hover:opacity-100"
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  // biome-ignore lint/suspicious/noAlert: native prompt is intentional; TODO replace with an input modal
-                  const newTitle = window.prompt(
-                    "Rename conversation",
-                    conv.title || "Untitled"
-                  );
-                  if (newTitle !== null && newTitle.trim() !== "") {
-                    try {
-                      await conversationService.updateTitle(
-                        conv.id,
-                        newTitle.trim()
-                      );
-                      setConversations((prev) =>
-                        prev.map((c, i) =>
-                          i === idx ? { ...c, title: newTitle.trim() } : c
-                        )
-                      );
-                    } catch (err) {
-                      setError({
-                        code: "conversation_rename_error",
-                        message: handleApiError(err),
-                      });
-                      notify(handleApiError(err), { type: "error" });
-                    }
-                  }
-                }}
-                tabIndex={0}
-                type="button"
-              >
-                <Pencil className="h-4 w-4 text-gray-400 hover:text-blue-500" />
-              </button>
-              <button
-                className="absolute top-1/2 right-2 -translate-y-1/2 p-1 opacity-0 transition-opacity group-hover:opacity-100"
-                // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  // biome-ignore lint/suspicious/noAlert: native confirm is intentional; TODO replace with a confirm dialog
-                  if (window.confirm("Delete this conversation?")) {
-                    try {
-                      await conversationService.delete(conv.id);
-                      setConversations((prev) =>
-                        prev.filter((c) => c.id !== conv.id)
-                      );
-                      if (activeConversationId === conv.id) {
-                        const next = _conversations.find(
-                          (c) => c.id !== conv.id
-                        );
-                        if (next) {
-                          dispatch({
-                            type: "SET_CONVERSATION",
-                            payload: next.id,
-                          });
-                        } else if (user) {
-                          try {
-                            const newConv = await conversationService.create(
-                              user.id,
-                              null
-                            );
-                            setConversations([newConv]);
-                            dispatch({
-                              type: "SET_CONVERSATION",
-                              payload: newConv.id,
-                            });
-                            dispatch({ type: "SET_MESSAGES", payload: [] });
-                          } catch (err) {
-                            setError({
-                              code: "conversation_create_error",
-                              message: handleApiError(err),
-                            });
-                            notify(handleApiError(err), { type: "error" });
-                          }
-                        }
-                      }
-                    } catch (err) {
-                      setError({
-                        code: "conversation_delete_error",
-                        message: handleApiError(err),
-                      });
-                      notify(handleApiError(err), { type: "error" });
-                    }
-                  }
-                }}
-                tabIndex={0}
-                type="button"
-              >
-                <Trash className="h-4 w-4 text-gray-400 hover:text-red-500" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
+      <ConversationBar
+        activeConversationId={activeConversationId}
+        conversations={conversations}
+        setConversations={setConversations}
+        setError={setError}
+      />
 
       {/* Quick Prompts - Show when no messages or just welcome */}
       {messages.length <= 1 && (
@@ -627,104 +484,11 @@ function AIChat() {
       <ScrollArea className="flex-1 p-4" ref={scrollAreaRef}>
         <div className="space-y-4">
           {messages.map((message: Message) => (
-            <div
-              className={`flex ${message.type === "user" ? "justify-end" : "justify-start"}`}
+            <MessageRow
               key={message.id}
-            >
-              <div
-                className={`flex max-w-[80%] ${
-                  message.type === "user" ? "flex-row-reverse" : "flex-row"
-                } items-start space-x-2`}
-              >
-                {/* Avatar */}
-                <div
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                    message.type === "user"
-                      ? "ml-2 bg-blue-500 text-white"
-                      : "mr-2 bg-emerald-500 text-white"
-                  }`}
-                >
-                  {message.type === "user" ? (
-                    <User className="h-4 w-4" />
-                  ) : (
-                    <Bot className="h-4 w-4" />
-                  )}
-                </div>
-
-                {/* Message Content */}
-                <div
-                  className={`rounded-lg px-4 py-2 ${
-                    message.type === "user"
-                      ? "bg-blue-500 text-white"
-                      : "border border-gray-200 bg-white text-gray-900"
-                  }`}
-                >
-                  <MessageContent message={message} />
-
-                  {/* Recipe Cards */}
-                  {message.recipes && message.recipes.length > 0 && (
-                    <div className="mt-3 space-y-2">
-                      {message.recipes.map((recipe: Recipe) => (
-                        <div
-                          className="rounded-lg border border-gray-200 bg-gray-50 p-3"
-                          key={recipe.id}
-                        >
-                          <div className="flex items-center space-x-3">
-                            <img
-                              alt={recipe.title}
-                              className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                              height={48}
-                              src={
-                                recipe.image_url ||
-                                "https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg"
-                              }
-                              width={48}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <h4 className="truncate font-medium text-gray-900 text-sm">
-                                {recipe.title}
-                              </h4>
-                              <p className="line-clamp-2 text-gray-600 text-xs">
-                                {recipe.description}
-                              </p>
-                              <div className="mt-1 flex items-center space-x-2">
-                                <Clock className="h-3 w-3 text-gray-400" />
-                                <span className="text-gray-500 text-xs">
-                                  {recipe.prep_time + recipe.cook_time} min
-                                </span>
-                                <Badge className="text-xs" variant="outline">
-                                  {recipe.difficulty}
-                                </Badge>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Suggestions */}
-                  {message.suggestions && message.suggestions.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1">
-                      {message.suggestions.map((suggestion: string) => (
-                        <button
-                          className="rounded-full bg-gray-100 px-2 py-1 text-gray-700 text-xs transition-colors hover:bg-gray-200"
-                          key={suggestion}
-                          onClick={() => handleSendMessage(suggestion)}
-                          type="button"
-                        >
-                          {suggestion}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <p className="mt-2 text-xs opacity-70">
-                    {formatTime(message.timestamp)}
-                  </p>
-                </div>
-              </div>
-            </div>
+              message={message}
+              onSuggestion={sendSuggestion}
+            />
           ))}
 
           {/* Typing Indicator */}
@@ -755,27 +519,11 @@ function AIChat() {
 
       {/* Input Area */}
       <div className="rounded-b-lg border-border border-t bg-white p-4">
-        <div className="flex space-x-2">
-          <textarea
-            className="max-h-[120px] min-h-[40px] flex-1 resize-none overflow-hidden rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={isTyping}
-            onChange={(e) =>
-              dispatch({ type: "SET_INPUT", payload: e.target.value })
-            }
-            onKeyDown={handleKeyPress}
-            placeholder="Ask me about recipes, ingredients, or cooking tips..."
-            ref={textareaRef}
-            rows={1}
-            value={inputValue}
-          />
-          <Button
-            className="px-4"
-            disabled={!inputValue.trim() || isTyping}
-            onClick={() => handleSendMessage()}
-          >
-            <Send className="h-4 w-4" />
-          </Button>
-        </div>
+        <ChatComposer
+          disabled={isTyping}
+          onSend={handleSendMessage}
+          ref={composerRef}
+        />
         <p className="mt-2 text-center text-gray-500 text-xs">
           Powered by OpenAI GPT-4.1. Press Enter to send, Shift+Enter for new
           line.
@@ -813,7 +561,7 @@ function AIChat() {
               className="mt-1 w-fit"
               onClick={() => {
                 setError(null);
-                dispatch({ type: "SET_INPUT", payload: lastUserMessage || "" });
+                composerRef.current?.setDraft(lastUserMessage);
                 // Optionally, auto-resend the message:
                 // handleSendMessage(lastUserMessage);
               }}
