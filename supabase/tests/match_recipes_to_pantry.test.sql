@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(11);
+SELECT plan(14);
 
 -- Unmatchable names keep these fixtures apart from any other recipes present.
 INSERT INTO auth.users (id, email) VALUES
@@ -107,9 +107,41 @@ INSERT INTO ingredients (user_id, name) VALUES
 
 SELECT results_eq(
   $$SELECT title, pct FROM pg_temp.fixture_matches('00000000-0000-4000-8000-0000000000a1', 0, NULL)$$,
-  $$VALUES ('zz-match Full', 100.00), ('zz-match Tie', 66.67),
-           ('zz-match Tie', 66.67), ('zz-match Partial', 40.00)$$,
-  'a duplicated pantry name still counts once per pantry row'
+  $$VALUES ('zz-match Full', 100.00), ('zz-match Tie', 50.00),
+           ('zz-match Tie', 50.00), ('zz-match Partial', 25.00)$$,
+  'a duplicated pantry name does not raise the percentage'
+);
+
+INSERT INTO ingredients (user_id, name) VALUES
+  ('00000000-0000-4000-8000-0000000000a1', 'fresh ZZ-MILK '),
+  ('00000000-0000-4000-8000-0000000000a1', 'zz-saff');
+
+SELECT results_eq(
+  $$SELECT * FROM pg_temp.fixture_matches('00000000-0000-4000-8000-0000000000a1', 0, NULL)$$,
+  $$VALUES
+    ('zz-match Full', 100.00, '[]'::jsonb),
+    ('zz-match Tie', 100.00, '[]'::jsonb),
+    ('zz-match Tie', 100.00, '[]'::jsonb),
+    ('zz-match Partial', 75.00, '["zz-basil"]'::jsonb)$$,
+  'either name may contain the other'
+);
+
+INSERT INTO ingredients (user_id, name) VALUES
+  ('00000000-0000-4000-8000-0000000000a1', 'zz-b_sil'),
+  ('00000000-0000-4000-8000-0000000000a1', 'zz-%');
+
+SELECT results_eq(
+  $$SELECT missing FROM pg_temp.fixture_matches('00000000-0000-4000-8000-0000000000a1', 75, 1)
+    WHERE title = 'zz-match Partial'$$,
+  $$VALUES ('["zz-basil"]'::jsonb)$$,
+  '% and _ in a name are not wildcards'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM match_recipes_to_pantry(
+      '00000000-0000-4000-8000-0000000000a1', 0, 0, NULL, 0)),
+  (get_can_cook_summary(0) ->> 'total')::int,
+  'as many recipes lack nothing as the dashboard counts'
 );
 
 SET LOCAL request.jwt.claims = '{"sub":"00000000-0000-4000-8000-0000000000b1","role":"authenticated"}';
