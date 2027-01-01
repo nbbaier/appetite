@@ -161,24 +161,26 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
       </CardHeader>
       <CardContent className="pt-0">
         <div className="mb-3 flex items-center justify-between text-gray-600 text-xs sm:text-sm">
-          <div className="flex items-center space-x-1">
-            <Clock className="h-3 w-3 shrink-0 sm:h-4 sm:w-4" />
-            <span>
-              {typeof prepTime === "number" && typeof cookTime === "number"
-                ? `${prepTime + cookTime} min`
-                : ""}
-            </span>
-          </div>
-          <div className="flex items-center space-x-1">
-            <Users className="h-3 w-3 shrink-0 sm:h-4 sm:w-4" />
-            <span>{servings ?? ""}</span>
-          </div>
-          <Badge
-            className={`text-xs ${getDifficultyColor(difficulty)}`}
-            variant="outline"
-          >
-            {difficulty}
-          </Badge>
+          {prepTime !== undefined && cookTime !== undefined && (
+            <div className="flex items-center space-x-1">
+              <Clock className="h-3 w-3 shrink-0 sm:h-4 sm:w-4" />
+              <span>{prepTime + cookTime} min</span>
+            </div>
+          )}
+          {servings !== undefined && (
+            <div className="flex items-center space-x-1">
+              <Users className="h-3 w-3 shrink-0 sm:h-4 sm:w-4" />
+              <span>{servings}</span>
+            </div>
+          )}
+          {difficulty && (
+            <Badge
+              className={`text-xs ${getDifficultyColor(difficulty)}`}
+              variant="outline"
+            >
+              {difficulty}
+            </Badge>
+          )}
         </div>
         {cuisineType && (
           <Badge className="text-xs" variant="secondary">

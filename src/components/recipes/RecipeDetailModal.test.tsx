@@ -58,4 +58,13 @@ describe("RecipeDetailModal", () => {
     fireEvent.click(btn);
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("says that the details could not be loaded, and can retry", () => {
+    const onRetry = vi.fn();
+    render(<RecipeDetailModal {...baseProps} loadFailed onRetry={onRetry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load/i);
+    expect(screen.queryByText(/no ingredients listed/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
 });

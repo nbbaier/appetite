@@ -103,3 +103,26 @@ describe("dashboard queries", () => {
     await expect(recipeService.getCanCookSummary(3)).rejects.toBe(error);
   });
 });
+
+describe("recipeService.getRecipeMatchesForPantry", () => {
+  it.each([
+    [66.67, ["a"], 67],
+    [66.4, ["a"], 66],
+    [99.67, ["a"], 99],
+    [100, [], 100],
+  ])("turns %d with %j missing into %d", async (stored, missing, shown) => {
+    rpc.mockResolvedValue({
+      data: [
+        {
+          recipe_id: ID,
+          recipe_title: "Toast",
+          match_percentage: stored,
+          missing_ingredients: missing,
+        },
+      ],
+      error: null,
+    });
+    const [match] = await recipeService.getRecipeMatchesForPantry(ID);
+    expect(match.match_percentage).toBe(shown);
+  });
+});

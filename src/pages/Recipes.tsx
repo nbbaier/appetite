@@ -26,6 +26,7 @@ import {
 import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
 import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
+import { MATCH_LIMIT, usePantryMatches } from "../hooks/usePantryMatches";
 import type { RecipeMatchResult } from "../lib/database";
 import {
   clearCache,
@@ -34,11 +35,67 @@ import {
   recipeService,
   setToCache,
   shoppingListService,
-  startCacheLoad,
 } from "../lib/database";
 import { handleApiError } from "../lib/errorUtils";
 import type { RecipeInput } from "../lib/validation";
 import type { Recipe, RecipeWithDetails, ShoppingList } from "../types";
+
+const PAGE_SIZE = 12;
+const MAX_FILTER_VALUE = 100;
+const DIFFICULTY_ORDER = { Easy: 1, Medium: 2, Hard: 3 };
+
+/** Null if the field is empty, which turns the filter off. */
+function parseFilter(text: string): number | null {
+  if (text.trim() === "") {
+    return null;
+  }
+  return Math.min(Math.max(Number(text), 0), MAX_FILTER_VALUE);
+}
+
+interface EmptyStateOptions {
+  /** Undefined if there are no matches, or none have been loaded yet. */
+  bestMatch: number | undefined;
+  hasFailed: boolean;
+  isFilteredOut: boolean;
+  isLoaded: boolean;
+  showCanCookOnly: boolean;
+}
+
+/** Says why no recipe is listed, and what to do about it. */
+function getEmptyState({
+  bestMatch,
+  hasFailed,
+  isFilteredOut,
+  isLoaded,
+  showCanCookOnly,
+}: EmptyStateOptions) {
+  if (showCanCookOnly && !isLoaded) {
+    return hasFailed
+      ? {
+          title: "Could not compare recipes with your pantry",
+          hint: "Check your connection and try again",
+        }
+      : { title: "Comparing recipes with your pantry...", hint: "" };
+  }
+  if (showCanCookOnly && !bestMatch) {
+    return {
+      title: "No recipes found",
+      hint: "Add more ingredients to your pantry to unlock more recipes",
+    };
+  }
+  if (showCanCookOnly && isFilteredOut) {
+    return {
+      title: "Your filters hide every recipe",
+      hint: `Your best match is ${bestMatch}%. Try a lower Min Match % or a higher Max Missing.`,
+    };
+  }
+  return {
+    title: "No recipes found",
+    hint: showCanCookOnly
+      ? "Try adjusting your search"
+      : "Try adjusting your search or filter criteria",
+  };
+}
 
 function showSaveError(message: string, error: unknown) {
   console.error(message, error);
@@ -63,7 +120,9 @@ function RecipeContent() {
     selectedRecipe,
     recipeIngredients,
     recipeInstructions,
+    detailsStatus,
     loadRecipeDetails,
+    openRecipeById,
     toggleBookmark,
     setSelectedRecipe,
     addRecipe,
@@ -71,6 +130,12 @@ function RecipeContent() {
     deleteRecipe,
   } = useRecipe();
   const { ingredients: userIngredients, hasLoaded: pantryLoaded } = usePantry();
+  const {
+    matches,
+    hasFailed: matchesFailed,
+    reloadMatches,
+    removeMatch,
+  } = usePantryMatches();
   const [userShoppingLists, setUserShoppingLists] = useState<ShoppingList[]>(
     []
   );
@@ -84,32 +149,25 @@ function RecipeContent() {
   const [showCreateLeftoverModal, setShowCreateLeftoverModal] = useState(false);
   const [creatingLeftover, setCreatingLeftover] = useState(false);
   const [sortKey, setSortKey] = useState("recent");
-  const [itemsToShow, setItemsToShow] = useState(12);
+  const [recipesToShow, setRecipesToShow] = useState(PAGE_SIZE);
+  const [matchesToShow, setMatchesToShow] = useState(PAGE_SIZE);
   const [recipeForm, setRecipeForm] = useState<{
     editing?: RecipeWithDetails;
   } | null>(null);
   const [openingEdit, setOpeningEdit] = useState(false);
   const [deletingRecipe, setDeletingRecipe] = useState(false);
-  const [canCookMatches, setCanCookMatches] = useState<RecipeMatchResult[]>([]);
-  const [minMatch, setMinMatch] = useState(70); // Default: show recipes with at least 70% match
-  const [maxMissing, setMaxMissing] = useState(3); // Default: show recipes with at most 3 missing ingredients
-  const [canCookSortKey, setCanCookSortKey] = useState<
-    | "match"
-    | "missing"
-    | "cook_time_asc"
-    | "cook_time_desc"
-    | "difficulty_asc"
-    | "difficulty_desc"
-  >("match");
+  // As typed, so that a field can be emptied while editing it
+  const [minMatchText, setMinMatchText] = useState("70");
+  const [maxMissingText, setMaxMissingText] = useState("3");
+  const minMatch = parseFilter(minMatchText);
+  const maxMissing = parseFilter(maxMissingText);
+  const [canCookSortKey, setCanCookSortKey] = useState<"match" | "missing">(
+    "match"
+  );
   const [error, _setError] = useState<string | null>(null);
 
   const debouncedSetSearchTerm = useRef(
     debounce((value: string) => setSearchTerm(value), 300)
-  ).current;
-
-  // The matches are always loaded with the initial filter values.
-  const matchesCacheKey = useRef(
-    `canCookMatches_${user?.id}_${minMatch}_${maxMissing}_${itemsToShow}`
   ).current;
 
   const loadData = useCallback(
@@ -127,24 +185,9 @@ function RecipeContent() {
           setToCache(`shoppingLists_${user.id}`, shoppingListsData);
         }
         setUserShoppingLists(shoppingListsData);
-        // Caching for canCookMatches (pagination-aware)
-        let matches = getFromCache<RecipeMatchResult[]>(matchesCacheKey);
-        if (!matches) {
-          const store = startCacheLoad<RecipeMatchResult[]>(matchesCacheKey);
-          matches = await recipeService.getRecipeMatchesForPantry(user.id, {
-            minMatchPercentage: minMatch,
-            maxMissingIngredients: maxMissing,
-            limit: itemsToShow,
-            offset: 0,
-          });
-          if (!store(matches)) {
-            return; // A newer load is on its way.
-          }
-        }
-        setCanCookMatches(matches);
       } catch (error) {
-        toast.error("Failed to load recipes or lists. Please try again.");
-        console.error("Error loading data:", error);
+        toast.error("Failed to load shopping lists. Please try again.");
+        console.error("Error loading shopping lists:", error);
       }
     }, 1000),
     []
@@ -158,17 +201,39 @@ function RecipeContent() {
   // without them matters only if it is listed now.
   const reloadMatchesAfterChange = useCallback(
     (recipeId: string, hasIngredients: boolean) => {
-      const matches = getFromCache<RecipeMatchResult[]>(matchesCacheKey);
       if (
         hasIngredients ||
         !matches ||
         matches.some((match) => match.recipe_id === recipeId)
       ) {
-        clearCache(matchesCacheKey);
-        loadData();
+        reloadMatches();
       }
     },
-    [matchesCacheKey, loadData]
+    [matches, reloadMatches]
+  );
+
+  const openListedRecipe = useCallback(
+    async (listed: Recipe | RecipeMatchResult) => {
+      if ("id" in listed) {
+        await loadRecipeDetails(listed);
+        return;
+      }
+      const toastId = toast.loading(`Opening "${listed.recipe_title}"...`);
+      try {
+        const exists = await openRecipeById(listed.recipe_id);
+        if (!exists) {
+          removeMatch(listed.recipe_id);
+          toast.error("Could not open the recipe", {
+            description: "It may have been deleted.",
+          });
+        }
+      } catch (error) {
+        showSaveError("Could not open the recipe", error);
+      } finally {
+        toast.dismiss(toastId);
+      }
+    },
+    [loadRecipeDetails, openRecipeById, removeMatch]
   );
 
   const checkIngredientAvailability = (ingredientName: string) =>
@@ -294,107 +359,116 @@ function RecipeContent() {
     }
   }, [selectedRecipe, user]);
 
-  // Memoize expensive derived lists
-  const filteredRecipes = useMemo(() => {
-    if (showCanCookOnly) {
-      return canCookMatches.filter((match) => {
-        const matchesSearch = match.recipe_title
+  // One rule for the count, the banner and the badge in the details
+  const completeMatches = useMemo(
+    () => matches?.filter((match) => match.missing_ingredients.length === 0),
+    [matches]
+  );
+  let canCookCount = "–";
+  if (completeMatches) {
+    // At the limit there may be more that were not loaded.
+    const suffix = completeMatches.length === MATCH_LIMIT ? "+" : "";
+    canCookCount = `${completeMatches.length}${suffix}`;
+  }
+
+  const matchesInRange = useMemo(
+    () =>
+      (matches ?? []).filter(
+        (match) =>
+          match.match_percentage >= (minMatch ?? 0) &&
+          match.missing_ingredients.length <=
+            (maxMissing ?? Number.POSITIVE_INFINITY)
+      ),
+    [matches, minMatch, maxMissing]
+  );
+
+  // The matched recipes, or the match itself where the recipe is not loaded
+  const canCookRecipes = useMemo(() => {
+    const recipesById = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+    const sortedMatches =
+      canCookSortKey === "missing"
+        ? [...matchesInRange].sort(
+            (a, b) =>
+              a.missing_ingredients.length - b.missing_ingredients.length
+          )
+        : matchesInRange; // Already sorted, by the exact percentage
+    return sortedMatches
+      .map((match) => recipesById.get(match.recipe_id) ?? match)
+      .filter((listed) =>
+        ("id" in listed ? listed.title : listed.recipe_title)
           .toLowerCase()
-          .includes(searchTerm.toLowerCase());
-        return matchesSearch;
-      });
-    }
-    return recipes.filter((recipe) => {
-      const matchesSearch =
-        recipe.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        recipe.description.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchesDifficulty =
-        selectedDifficulty === "All" ||
-        recipe.difficulty === selectedDifficulty;
-      return matchesSearch && matchesDifficulty;
-    });
-  }, [
-    showCanCookOnly,
-    canCookMatches,
-    searchTerm,
-    recipes,
-    selectedDifficulty,
-  ]);
+          .includes(searchTerm.toLowerCase())
+      );
+  }, [recipes, matchesInRange, canCookSortKey, searchTerm]);
+
+  // Memoize expensive derived lists
+  const filteredRecipes = useMemo(
+    () =>
+      recipes.filter((recipe) => {
+        const matchesSearch =
+          recipe.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          recipe.description.toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesDifficulty =
+          selectedDifficulty === "All" ||
+          recipe.difficulty === selectedDifficulty;
+        return matchesSearch && matchesDifficulty;
+      }),
+    [searchTerm, recipes, selectedDifficulty]
+  );
 
   const sortedRecipes = useMemo(
     () =>
       [...filteredRecipes].sort((a, b) => {
-        if (showCanCookOnly) {
-          const aMatch = a as RecipeMatchResult;
-          const bMatch = b as RecipeMatchResult;
-          switch (canCookSortKey) {
-            case "match":
-              return bMatch.match_percentage - aMatch.match_percentage;
-            case "missing":
-              return (
-                (aMatch.missing_ingredients?.length ?? 0) -
-                (bMatch.missing_ingredients?.length ?? 0)
-              );
-            default:
-              return 0;
-          }
-        }
-        const aRecipe = a as Recipe;
-        const bRecipe = b as Recipe;
         switch (sortKey) {
           case "cook_time_asc":
-            return (
-              aRecipe.prep_time +
-              aRecipe.cook_time -
-              (bRecipe.prep_time + bRecipe.cook_time)
-            );
+            return a.prep_time + a.cook_time - (b.prep_time + b.cook_time);
           case "cook_time_desc":
+            return b.prep_time + b.cook_time - (a.prep_time + a.cook_time);
+          case "difficulty_asc":
             return (
-              bRecipe.prep_time +
-              bRecipe.cook_time -
-              (aRecipe.prep_time + aRecipe.cook_time)
+              (DIFFICULTY_ORDER[a.difficulty] || 0) -
+              (DIFFICULTY_ORDER[b.difficulty] || 0)
             );
-          case "difficulty_asc": {
-            const diffOrder = { Easy: 1, Medium: 2, Hard: 3 };
+          case "difficulty_desc":
             return (
-              (diffOrder[aRecipe.difficulty as keyof typeof diffOrder] || 0) -
-              (diffOrder[bRecipe.difficulty as keyof typeof diffOrder] || 0)
+              (DIFFICULTY_ORDER[b.difficulty] || 0) -
+              (DIFFICULTY_ORDER[a.difficulty] || 0)
             );
-          }
-          case "difficulty_desc": {
-            const diffOrder = { Easy: 1, Medium: 2, Hard: 3 };
-            return (
-              (diffOrder[bRecipe.difficulty as keyof typeof diffOrder] || 0) -
-              (diffOrder[aRecipe.difficulty as keyof typeof diffOrder] || 0)
-            );
-          }
           default:
             return (
-              new Date(bRecipe.created_at).getTime() -
-              new Date(aRecipe.created_at).getTime()
+              new Date(b.created_at).getTime() -
+              new Date(a.created_at).getTime()
             );
         }
       }),
-    [filteredRecipes, showCanCookOnly, canCookSortKey, sortKey]
+    [filteredRecipes, sortKey]
   );
 
+  const listedRecipes = showCanCookOnly ? canCookRecipes : sortedRecipes;
+  const itemsToShow = showCanCookOnly ? matchesToShow : recipesToShow;
+  const setItemsToShow = showCanCookOnly ? setMatchesToShow : setRecipesToShow;
+
   const visibleRecipes = useMemo(
-    () => sortedRecipes.slice(0, itemsToShow),
-    [sortedRecipes, itemsToShow]
+    () => listedRecipes.slice(0, itemsToShow),
+    [listedRecipes, itemsToShow]
   );
 
   useEffect(() => {
-    if (itemsToShow < sortedRecipes.length) {
-      // Progressive loading: load more recipes after idle or short delay
+    if (!showCanCookOnly && recipesToShow < sortedRecipes.length) {
+      // Progressive loading: load more recipes after idle or short delay.
+      // Not for matches: the best ones come first.
       let handle: number;
       let usedIdleCallback = false;
       if (window.requestIdleCallback) {
         handle = window.requestIdleCallback(() =>
-          setItemsToShow(itemsToShow + 12)
+          setRecipesToShow(recipesToShow + PAGE_SIZE)
         );
         usedIdleCallback = true;
       } else {
-        handle = window.setTimeout(() => setItemsToShow(itemsToShow + 12), 500);
+        handle = window.setTimeout(
+          () => setRecipesToShow(recipesToShow + PAGE_SIZE),
+          500
+        );
       }
       return () => {
         if (usedIdleCallback && window.cancelIdleCallback) {
@@ -404,7 +478,7 @@ function RecipeContent() {
         }
       };
     }
-  }, [itemsToShow, sortedRecipes.length]);
+  }, [showCanCookOnly, recipesToShow, sortedRecipes.length]);
 
   // Add delete handler
   const handleDeleteRecipe = useCallback(async () => {
@@ -425,6 +499,7 @@ function RecipeContent() {
       clearCache(`recipes_all_${user?.id}`);
       reloadMatchesAfterChange(selectedRecipe.id, false);
       if (wasDeleted) {
+        removeMatch(selectedRecipe.id);
         toast.success("Recipe deleted successfully.");
       } else {
         toast.error("Could not delete the recipe", {
@@ -437,7 +512,21 @@ function RecipeContent() {
     } finally {
       setDeletingRecipe(false);
     }
-  }, [selectedRecipe, deleteRecipe, user, reloadMatchesAfterChange]);
+  }, [
+    selectedRecipe,
+    deleteRecipe,
+    user,
+    reloadMatchesAfterChange,
+    removeMatch,
+  ]);
+
+  const emptyState = getEmptyState({
+    bestMatch: matches?.[0]?.match_percentage,
+    hasFailed: matchesFailed,
+    isFilteredOut: matchesInRange.length === 0,
+    isLoaded: matches !== null,
+    showCanCookOnly,
+  });
 
   const recipeFormModal = recipeForm && (
     <RecipeFormModal
@@ -474,7 +563,7 @@ function RecipeContent() {
           <div className="flex items-center justify-center space-x-2 sm:justify-start">
             <span className="text-gray-600 text-sm">Can cook:</span>
             <Badge className="bg-green-100 text-green-800" variant="secondary">
-              {canCookMatches.length} recipes
+              {canCookCount} recipes
             </Badge>
             <Button
               className="ml-4"
@@ -511,11 +600,13 @@ function RecipeContent() {
               <input
                 className="w-16 rounded border px-2 py-1 text-sm"
                 id="min-match"
-                max={100}
+                max={MAX_FILTER_VALUE}
                 min={0}
-                onChange={(e) => setMinMatch(Number(e.target.value))}
+                onBlur={() => setMinMatchText(String(minMatch ?? ""))}
+                onChange={(e) => setMinMatchText(e.target.value)}
+                placeholder="Any"
                 type="number"
-                value={minMatch}
+                value={minMatchText}
               />
             </div>
             <div className="mb-2 flex items-center space-x-2 sm:mb-0">
@@ -528,11 +619,13 @@ function RecipeContent() {
               <input
                 className="w-16 rounded border px-2 py-1 text-sm"
                 id="max-missing"
-                max={20}
+                max={MAX_FILTER_VALUE}
                 min={0}
-                onChange={(e) => setMaxMissing(Number(e.target.value))}
+                onBlur={() => setMaxMissingText(String(maxMissing ?? ""))}
+                onChange={(e) => setMaxMissingText(e.target.value)}
+                placeholder="Any"
                 type="number"
-                value={maxMissing}
+                value={maxMissingText}
               />
             </div>
             <div className="flex items-center space-x-2">
@@ -552,14 +645,13 @@ function RecipeContent() {
               >
                 <option value="match">Match % (high → low)</option>
                 <option value="missing">Fewest Missing</option>
-                {/* Optionally add more when RecipeMatchResult includes cook_time/difficulty */}
               </select>
             </div>
           </div>
         )}
 
         {/* Can Cook Banner */}
-        {canCookMatches.length > 0 && !showCanCookOnly && (
+        {completeMatches && completeMatches.length > 0 && !showCanCookOnly && (
           <Card className="border-green-200 bg-linear-to-r from-green-50 to-emerald-50">
             <CardContent className="p-4 sm:p-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -569,8 +661,9 @@ function RecipeContent() {
                   </div>
                   <div className="min-w-0">
                     <h3 className="font-semibold text-green-900 text-sm sm:text-base">
-                      You can cook {canCookMatches.length} recipes with your
-                      current ingredients!
+                      You can cook {canCookCount}{" "}
+                      {completeMatches.length === 1 ? "recipe" : "recipes"} with
+                      your current ingredients!
                     </h3>
                     <p className="text-green-700 text-xs sm:text-sm">
                       Make the most of what you have in your pantry
@@ -589,37 +682,45 @@ function RecipeContent() {
         )}
 
         {/* Recipes Grid */}
-        {filteredRecipes.length === 0 ? (
+        {listedRecipes.length === 0 ? (
           <Card>
             <CardContent className="py-8 text-center sm:py-12">
               <BookOpen className="mx-auto mb-4 h-10 w-10 text-gray-400 sm:h-12 sm:w-12" />
               <h3 className="mb-2 font-medium text-base text-gray-900 sm:text-lg">
-                No recipes found
+                {emptyState.title}
               </h3>
               <p className="px-4 text-gray-600 text-sm sm:text-base">
-                {showCanCookOnly
-                  ? "Add more ingredients to your pantry to unlock more recipes"
-                  : "Try adjusting your search or filter criteria"}
+                {emptyState.hint}
               </p>
+              {showCanCookOnly && matchesFailed && !matches && (
+                <Button
+                  className="mt-4"
+                  onClick={reloadMatches}
+                  variant="outline"
+                >
+                  Try again
+                </Button>
+              )}
             </CardContent>
           </Card>
         ) : (
           <RecipeList
             bookmarkedRecipes={bookmarkedRecipes}
-            canCookMatches={
-              showCanCookOnly ? (visibleRecipes as RecipeMatchResult[]) : []
-            }
+            canCookMatches={showCanCookOnly ? matchesInRange : undefined}
             onBookmark={handleBookmark}
-            onSelectRecipe={loadRecipeDetails}
+            onSelectRecipe={openListedRecipe}
             recipes={visibleRecipes}
           />
         )}
 
-        {itemsToShow < sortedRecipes.length && (
+        {itemsToShow < listedRecipes.length && (
           <div className="mt-6 flex justify-center">
             <Button
               disabled={loading}
-              onClick={throttle(() => setItemsToShow(itemsToShow + 12), 500)}
+              onClick={throttle(
+                () => setItemsToShow(itemsToShow + PAGE_SIZE),
+                500
+              )}
             >
               Load More
             </Button>
@@ -632,13 +733,9 @@ function RecipeContent() {
             addingToShopping={addingToShopping}
             addMissingToShoppingList={addMissingToShoppingList}
             canCook={
-              selectedRecipe && showCanCookOnly
-                ? canCookMatches.some(
-                    (r) =>
-                      r.recipe_id === selectedRecipe.id &&
-                      r.match_percentage >= minMatch
-                  )
-                : false
+              completeMatches?.some(
+                (match) => match.recipe_id === selectedRecipe.id
+              ) ?? false
             }
             createLeftoverFromRecipe={createLeftoverFromRecipe}
             creatingLeftover={creatingLeftover}
@@ -652,7 +749,8 @@ function RecipeContent() {
                 ? bookmarkedRecipes.includes(selectedRecipe.id)
                 : false
             }
-            loading={loading}
+            loadFailed={detailsStatus === "error"}
+            loading={detailsStatus === "loading"}
             onBookmark={handleBookmark}
             onClose={() => {
               setSelectedRecipe(null);
@@ -662,6 +760,7 @@ function RecipeContent() {
             }}
             onDelete={handleDeleteRecipe}
             onEdit={openEditRecipe}
+            onRetry={() => loadRecipeDetails(selectedRecipe)}
             open={!recipeForm}
             openingEdit={openingEdit}
             recipe={selectedRecipe}

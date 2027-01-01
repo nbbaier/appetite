@@ -38,7 +38,7 @@ CREATE FUNCTION pg_temp.contents(recipe UUID) RETURNS JSONB LANGUAGE sql AS $$
   SELECT jsonb_build_object(
     'recipe', (SELECT to_jsonb(r) FROM recipes r WHERE r.id = recipe),
     'ingredients', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM recipe_ingredients i WHERE i.recipe_id = recipe),
-    'instructions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM recipe_instructions s WHERE s.recipe_id = recipe)
+    'instructions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.step_number) FROM recipe_instructions s WHERE s.recipe_id = recipe)
   )
 $$;
 CREATE TEMP TABLE before_change (id UUID, contents JSONB);
