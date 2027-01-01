@@ -6,6 +6,7 @@ import {
   ShoppingCart,
   Sparkles,
   Timer,
+  Trash2,
   Users,
   Utensils,
 } from "lucide-react";
@@ -54,41 +55,57 @@ interface RecipeDetailModalProps {
   userShoppingLists: ShoppingList[];
 }
 
-function OwnerActions({
+/** Edit and Delete are left out for recipes the user cannot change. */
+function RecipeActions({
   deleting,
   loading,
+  onCreateLeftover,
   onDelete,
   onEdit,
   openingEdit,
 }: Pick<RecipeDetailModalProps, "loading" | "onDelete" | "onEdit"> & {
   deleting: boolean;
+  onCreateLeftover: () => void;
   openingEdit: boolean;
 }) {
   const isBusy = deleting || openingEdit;
   return (
-    <div className="flex gap-2 border-t bg-gray-50 p-4 sm:justify-end">
+    <div className="flex shrink-0 flex-wrap gap-2 border-t bg-gray-50 p-4">
+      <Button
+        className="flex-1 max-sm:px-3 sm:flex-none"
+        disabled={isBusy}
+        onClick={onCreateLeftover}
+        variant="outline"
+      >
+        <Utensils className="max-sm:hidden" />
+        Create Leftover
+      </Button>
       {onEdit && (
         <Button
           // Not disabled while opening: it would lose the focus, which the edit
           // form gives back when it closes.
           aria-disabled={openingEdit}
-          className="flex-1 aria-disabled:opacity-50 sm:flex-none"
+          className="flex-1 aria-disabled:opacity-50 max-sm:px-3 sm:flex-none"
           disabled={deleting || loading}
           onClick={openingEdit ? undefined : onEdit}
           variant="outline"
         >
-          <Pencil />
+          <Pencil className="max-sm:hidden" />
           {openingEdit ? "Opening..." : "Edit Recipe"}
         </Button>
       )}
       {onDelete && (
+        // Apart from the others. Phones only have room for the icon.
         <Button
-          className="flex-1 sm:flex-none"
+          className="ml-4 max-sm:w-10 max-sm:px-0 sm:ml-auto"
           disabled={isBusy}
           onClick={onDelete}
           variant="destructive"
         >
-          {deleting ? "Deleting..." : "Delete Recipe"}
+          <Trash2 />
+          <span className="max-sm:sr-only">
+            {deleting ? "Deleting..." : "Delete Recipe"}
+          </span>
         </Button>
       )}
     </div>
@@ -122,6 +139,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
   }
   const missingIngredients = getMissingIngredients();
   const showDetails = !(loading || loadFailed);
+  const isOwner = !!currentUserId && recipe.user_id === currentUserId;
   return (
     <Dialog
       busy={deleting}
@@ -274,17 +292,6 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
                       Ingredients
                     </h3>
                   </div>
-                  {/* Create Leftover Button */}
-                  <div className="mb-4">
-                    <Button
-                      className="flex items-center space-x-2 text-sm"
-                      onClick={() => setShowCreateLeftoverModal(true)}
-                      variant="outline"
-                    >
-                      <Utensils className="size-4" />
-                      <span>Create Leftover</span>
-                    </Button>
-                  </div>
                   {ingredients.length > 0 ? (
                     <div className="space-y-2 sm:space-y-3">
                       {ingredients.map((ingredient) => {
@@ -361,15 +368,14 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
         </CardContent>
       </ScrollArea>
       {/* Shared recipes have no owner, so nobody can change them */}
-      {currentUserId && recipe.user_id === currentUserId && (
-        <OwnerActions
-          deleting={deleting}
-          loading={loading}
-          onDelete={onDelete}
-          onEdit={onEdit}
-          openingEdit={openingEdit}
-        />
-      )}
+      <RecipeActions
+        deleting={deleting}
+        loading={loading}
+        onCreateLeftover={() => setShowCreateLeftoverModal(true)}
+        onDelete={isOwner ? onDelete : undefined}
+        onEdit={isOwner ? onEdit : undefined}
+        openingEdit={openingEdit}
+      />
     </Dialog>
   );
 };

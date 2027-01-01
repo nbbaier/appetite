@@ -67,4 +67,27 @@ describe("RecipeDetailModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["own", "u1", ["Create Leftover", "Edit Recipe", "Delete Recipe"]],
+    ["shared", null, ["Create Leftover"]],
+  ])("lists the actions for %s recipes together", (_kind, owner, actions) => {
+    const setShowCreateLeftoverModal = vi.fn();
+    render(
+      <RecipeDetailModal
+        {...baseProps}
+        currentUserId="u1"
+        onDelete={vi.fn()}
+        onEdit={vi.fn()}
+        recipe={{ ...recipe, user_id: owner }}
+        setShowCreateLeftoverModal={setShowCreateLeftoverModal}
+      />
+    );
+    const create = screen.getByRole("button", { name: "Create Leftover" });
+    expect(
+      Array.from(create.parentElement?.children ?? [], (e) => e.textContent)
+    ).toEqual(actions);
+    fireEvent.click(create);
+    expect(setShowCreateLeftoverModal).toHaveBeenCalledWith(true);
+  });
 });
