@@ -114,4 +114,54 @@ describe("RecipeCard", () => {
     fireEvent.click(buttons[2]);
     expect(onDelete).toHaveBeenCalledWith(baseRecipe);
   });
+
+  it("opens from the button in the title, and once per click", () => {
+    const onClick = vi.fn();
+    const { container } = render(
+      <RecipeCard
+        isBookmarked={false}
+        onBookmark={vi.fn()}
+        onClick={onClick}
+        recipe={baseRecipe}
+      />
+    );
+    const open = screen.getByRole("button", { name: "Test Recipe" });
+    fireEvent.click(open);
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    // A click elsewhere focuses the button, so that the focus returns to it.
+    open.blur();
+    fireEvent.click(screen.getByAltText("Test Recipe"));
+    expect(onClick).toHaveBeenCalledTimes(2);
+    expect(open).toHaveFocus();
+    expect(container.querySelector("button button")).toBeNull();
+  });
+
+  it("does not open when text is selected or a bookmark is clicked", () => {
+    const onClick = vi.fn();
+    render(
+      <RecipeCard
+        isBookmarked
+        onBookmark={vi.fn()}
+        onClick={onClick}
+        recipe={baseRecipe}
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Test Recipe from bookmarks" })
+    );
+    const description = screen.getByText("A delicious test recipe.");
+    window.getSelection()?.selectAllChildren(description);
+    fireEvent.mouseDown(description, { clientX: 10 });
+    fireEvent.click(description, { clientX: 60, detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+
+    // Text that is still selected stops neither the keyboard nor a later click.
+    fireEvent.click(screen.getByRole("button", { name: "Test Recipe" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    fireEvent.mouseDown(description, { clientX: 60 });
+    fireEvent.click(description, { clientX: 61, detail: 1 });
+    expect(onClick).toHaveBeenCalledTimes(2);
+    window.getSelection()?.removeAllRanges();
+  });
 });

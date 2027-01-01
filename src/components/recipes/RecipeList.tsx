@@ -1,5 +1,4 @@
 import React from "react";
-import { type CellComponentProps, Grid } from "react-window";
 import type { RecipeMatchResult } from "../../lib/database";
 import type { Recipe } from "../../types";
 import { RecipeCard } from "./RecipeCard";
@@ -16,55 +15,12 @@ interface RecipeListProps {
   recipes: (Recipe | RecipeMatchResult)[];
 }
 
-interface RecipeGridCellData {
-  bookmarkedRecipes: string[];
-  columnCount: number;
-  onBookmark: (id: string) => void;
-  onDelete?: (recipe: Recipe) => void;
-  onEdit?: (recipe: Recipe) => void;
-  onSelectRecipe: (recipe: Recipe | RecipeMatchResult) => void;
-  recipes: (Recipe | RecipeMatchResult)[];
-}
+// Fills whole rows with one, two and three columns, so the groups look like one grid.
+const GROUP_SIZE = 12;
 
 function getRecipeId(recipe: Recipe | RecipeMatchResult) {
   return "id" in recipe ? recipe.id : recipe.recipe_id;
 }
-
-const RecipeGridCell = ({
-  ariaAttributes,
-  columnIndex,
-  rowIndex,
-  style,
-  recipes,
-  bookmarkedRecipes,
-  onBookmark,
-  onSelectRecipe,
-  onEdit,
-  onDelete,
-  columnCount,
-}: CellComponentProps<RecipeGridCellData>) => {
-  const index = rowIndex * columnCount + columnIndex;
-
-  if (index >= recipes.length) {
-    return <div aria-hidden="true" style={style} {...ariaAttributes} />;
-  }
-
-  const recipe = recipes[index];
-  const recipeId = getRecipeId(recipe);
-
-  return (
-    <div style={style} {...ariaAttributes}>
-      <RecipeCard
-        isBookmarked={bookmarkedRecipes.includes(recipeId)}
-        onBookmark={onBookmark}
-        onClick={() => onSelectRecipe(recipe)}
-        onDelete={onDelete}
-        onEdit={onEdit}
-        recipe={recipe}
-      />
-    </div>
-  );
-};
 
 const RecipeListComponent: React.FC<RecipeListProps> = ({
   recipes,
@@ -85,54 +41,42 @@ const RecipeListComponent: React.FC<RecipeListProps> = ({
     return matchMap;
   }, [canCookMatches]);
 
-  // Virtualize if list is long. The fixed rows have no room for match details.
-  if (recipes.length > 30 && !canCookMatches) {
-    const columnCount = 3;
-    const rowCount = Math.ceil(recipes.length / columnCount);
-
-    return (
-      <Grid
-        cellComponent={RecipeGridCell}
-        cellProps={{
-          recipes,
-          bookmarkedRecipes,
-          onBookmark,
-          onSelectRecipe,
-          onEdit,
-          onDelete,
-          columnCount,
-        }}
-        className="gap-4"
-        columnCount={columnCount}
-        columnWidth={340}
-        rowCount={rowCount}
-        rowHeight={320}
-        style={{ height: 960, width: 1080 }}
-      />
-    );
+  const groups: RecipeListProps["recipes"][] = [];
+  for (let start = 0; start < recipes.length; start += GROUP_SIZE) {
+    groups.push(recipes.slice(start, start + GROUP_SIZE));
   }
 
-  // Fallback to normal rendering for small lists
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
-      {recipes.map((recipe) => {
-        const recipeId = getRecipeId(recipe);
-        const matchInfo = canCookMatchById.get(recipeId);
+    <div className="flex flex-col gap-4 sm:gap-6">
+      {groups.map((group, index) => (
+        // The browser skips the groups that are out of view, so that a long list
+        // stays fast. It needs to guess their height until it has drawn them, and
+        // cuts off what sticks out, so the padding leaves room for focus rings.
+        <div
+          className="-m-4 grid grid-cols-1 gap-4 p-4 [contain-intrinsic-height:auto_270rem] [content-visibility:auto] sm:grid-cols-2 sm:gap-6 sm:[contain-intrinsic-height:auto_140rem] lg:grid-cols-3 lg:[contain-intrinsic-height:auto_94rem]"
+          // biome-ignore lint/suspicious/noArrayIndexKey: a group is a range of positions
+          key={index}
+        >
+          {group.map((recipe) => {
+            const recipeId = getRecipeId(recipe);
+            const matchInfo = canCookMatchById.get(recipeId);
 
-        return (
-          <RecipeCard
-            isBookmarked={bookmarkedRecipes.includes(recipeId)}
-            key={recipeId}
-            matchPercentage={matchInfo?.match_percentage}
-            missingIngredients={matchInfo?.missing_ingredients}
-            onBookmark={onBookmark}
-            onClick={() => onSelectRecipe(recipe)}
-            onDelete={onDelete}
-            onEdit={onEdit}
-            recipe={recipe}
-          />
-        );
-      })}
+            return (
+              <RecipeCard
+                isBookmarked={bookmarkedRecipes.includes(recipeId)}
+                key={recipeId}
+                matchPercentage={matchInfo?.match_percentage}
+                missingIngredients={matchInfo?.missing_ingredients}
+                onBookmark={onBookmark}
+                onClick={onSelectRecipe}
+                onDelete={onDelete}
+                onEdit={onEdit}
+                recipe={recipe}
+              />
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 };

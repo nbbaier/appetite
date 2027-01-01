@@ -44,8 +44,9 @@ const PAGE_LOADERS: Record<string, () => Promise<unknown>> = {
 
 // Keeps notifications below the top bar (h-14, sm:h-16), so that its buttons can
 // be used. Sonner uses the mobile offset up to 600 px and the other one above.
-const TOAST_OFFSET = { top: 76 };
-const TOAST_MOBILE_OFFSET = { top: 68 };
+// A page with a sticky bar sets --page-bar-height, see index.css.
+const TOAST_OFFSET = { top: "calc(76px + var(--page-bar-height, 0px))" };
+const TOAST_MOBILE_OFFSET = { top: "calc(68px + var(--page-bar-height, 0px))" };
 
 const ProtectedLayout = lazy(() => {
   // The page only renders once the layout has loaded. Start both downloads now

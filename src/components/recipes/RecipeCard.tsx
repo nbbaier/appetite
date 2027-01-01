@@ -1,5 +1,5 @@
 import { Clock, Heart, Info, Sparkles, Users } from "lucide-react";
-import type React from "react";
+import { type MouseEvent, memo, useRef } from "react";
 import type { RecipeMatchResult } from "../../lib/database";
 import type { Recipe } from "../../types";
 import { Badge } from "../ui/badge";
@@ -17,7 +17,7 @@ interface RecipeCardProps {
   matchPercentage?: number;
   missingIngredients?: string[];
   onBookmark: (id: string) => void;
-  onClick?: () => void;
+  onClick?: (recipe: Recipe | RecipeMatchResult) => void;
   onDelete?: (recipe: Recipe) => void;
   onEdit?: (recipe: Recipe) => void;
   recipe: Recipe | RecipeMatchResult;
@@ -40,7 +40,25 @@ const prefetchRecipeDetailModal = () => {
   import("./RecipeDetailModal");
 };
 
-export const RecipeCard: React.FC<RecipeCardProps> = ({
+// A hand is not perfectly still during a click.
+const MAX_CLICK_MOVE_PX = 4;
+
+/** True if the click ends a drag that selected text in the card. */
+function isSelectingText(event: MouseEvent, pressedAt: number[]) {
+  const selection = window.getSelection();
+  const [x = event.clientX, y = event.clientY] = pressedAt;
+  const hasMoved =
+    Math.hypot(event.clientX - x, event.clientY - y) > MAX_CLICK_MOVE_PX;
+  // The keyboard also clicks the button, but with a detail of 0.
+  return (
+    event.detail > 0 &&
+    hasMoved &&
+    selection?.type === "Range" &&
+    event.currentTarget.contains(selection.anchorNode)
+  );
+}
+
+const RecipeCardRaw = ({
   recipe,
   isBookmarked,
   onBookmark,
@@ -51,7 +69,8 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
   onEdit,
   onDelete,
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO refactor; tracked separately
-}) => {
+}: RecipeCardProps) => {
+  const openButtonRef = useRef<HTMLButtonElement>(null);
   // Support both Recipe and RecipeMatchResult
   const recipeId = "id" in recipe ? recipe.id : recipe.recipe_id;
   const title = "title" in recipe ? recipe.title : recipe.recipe_title;
@@ -64,14 +83,28 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
   const cuisineType =
     "cuisine_type" in recipe ? recipe.cuisine_type : undefined;
 
+  const pressedAtRef = useRef<number[]>([]);
+
+  const open = (event: MouseEvent) => {
+    if (isSelectingText(event, pressedAtRef.current)) {
+      return;
+    }
+    // Wherever the card was clicked, the focus returns to the button later.
+    openButtonRef.current?.focus({ preventScroll: true });
+    onClick?.(recipe);
+  };
+
   return (
+    // The button in the title opens the recipe. Its click arrives here as well, so
+    // the rest of the card works for the mouse without covering the text.
     <Card
-      className="group cursor-pointer overflow-hidden transition-all duration-200 hover:shadow-lg"
-      onClick={onClick}
+      className="group cursor-pointer overflow-hidden transition-all duration-200 hover:shadow-lg has-[h3_button:focus-visible]:ring-2 has-[h3_button:focus-visible]:ring-ring has-[h3_button:focus-visible]:ring-offset-2"
+      onClick={open}
       onFocus={prefetchRecipeDetailModal}
+      onMouseDown={(event) => {
+        pressedAtRef.current = [event.clientX, event.clientY];
+      }}
       onMouseEnter={prefetchRecipeDetailModal}
-      // A click focuses the card, so that the focus can return here.
-      tabIndex={-1}
     >
       <div className="relative">
         <img
@@ -86,7 +119,12 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
         />
         <div className="absolute top-2 right-2 z-10 flex space-x-1">
           <button
-            className={`rounded-full p-2 transition-colors ${
+            aria-label={
+              isBookmarked
+                ? `Remove ${title} from bookmarks`
+                : `Bookmark ${title}`
+            }
+            className={`rounded-full p-2 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
               isBookmarked
                 ? "bg-red-500 text-white"
                 : "bg-white/80 text-gray-600 hover:bg-white"
@@ -155,7 +193,14 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
       </div>
       <CardHeader className="pb-2">
         <CardTitle className="line-clamp-1 text-base sm:text-lg">
-          {title}
+          <button
+            // Shows the whole card when Tab gets here, not only the title
+            className="scroll-mt-60 scroll-mb-40 cursor-pointer select-text text-left focus-visible:outline-hidden"
+            ref={openButtonRef}
+            type="button"
+          >
+            {title}
+          </button>
         </CardTitle>
         <CardDescription className="line-clamp-2 text-sm">
           {description}
@@ -204,3 +249,6 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
     </Card>
   );
 };
+
+// A long list must not draw every card again to add a few.
+export const RecipeCard = memo(RecipeCardRaw);

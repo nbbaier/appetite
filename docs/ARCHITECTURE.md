@@ -613,7 +613,7 @@ Performance indexes on:
    - Prevents unnecessary re-renders
 
 3. **Virtual Scrolling**
-   - react-window for RecipeList and ShoppingListItems
+   - react-window for ShoppingListItems; RecipeList adds cards as you scroll and uses CSS `content-visibility`
    - Handles thousands of items efficiently
 
 4. **Database Indexes**

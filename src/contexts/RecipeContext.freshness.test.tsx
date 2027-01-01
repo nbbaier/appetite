@@ -236,3 +236,23 @@ it("shows the saved ingredients and steps of the open recipe", async () => {
   expect(result.current.selectedRecipe).toEqual(renamed);
   expect(result.current.recipeIngredients).toEqual([egg]);
 });
+
+it("keeps a loaded list when a refresh fails", async () => {
+  const consoleError = vi.spyOn(console, "error").mockReturnValue(undefined);
+  const { result } = renderRecipes();
+  await act(async () => downloads[0].reject(new Error("offline")));
+  expect(result.current.hasLoaded).toBe(false);
+
+  act(() => {
+    result.current.loadRecipes();
+  });
+  await act(async () => downloads[1].resolve([oldest]));
+  expect(result.current.hasLoaded).toBe(true);
+
+  act(() => {
+    result.current.loadRecipes();
+  });
+  await act(async () => downloads[2].reject(new Error("offline")));
+  expect(result.current).toMatchObject({ hasLoaded: true, recipes: [oldest] });
+  consoleError.mockRestore();
+});

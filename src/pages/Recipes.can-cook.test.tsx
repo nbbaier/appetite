@@ -101,7 +101,7 @@ async function openCanCook() {
 const minMatch = () => screen.getByLabelText<HTMLInputElement>("Min Match %:");
 const maxMissing = () =>
   screen.getByLabelText<HTMLInputElement>("Max Missing:");
-const type = (input: HTMLInputElement, value: string) =>
+const type = (input: HTMLElement, value: string) =>
   fireEvent.change(input, { target: { value } });
 
 it("applies both filters in both directions without a request", async () => {
@@ -277,4 +277,57 @@ it("does not call a failed load an empty pantry, and can retry", async () => {
   stored = [match("Salad", 100)];
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByText("Perfect Match!");
+});
+
+it("filters by difficulty, and leaves out matches where it is unknown", async () => {
+  stored = [match("Salad", 100), match("Stew", 90), match("Elsewhere", 80)];
+  getAll.mockResolvedValue([
+    recipe("Salad"),
+    { ...recipe("Stew"), difficulty: "Hard" },
+  ]);
+  await openCanCook();
+  screen.getByText("Elsewhere");
+
+  fireEvent.change(screen.getByDisplayValue("All Difficulties"), {
+    target: { value: "Hard" },
+  });
+  screen.getByText("Stew");
+  expect(screen.queryByText("Salad")).toBeNull();
+  expect(screen.queryByText("Elsewhere")).toBeNull();
+  screen.getByText(
+    /^1 more match not listed, because the difficulty could not be checked$/
+  );
+});
+
+it("says which filter hides every match", async () => {
+  stored = [match("Salad", 100), match("Stew", 50)];
+  getAll.mockResolvedValue([
+    recipe("Salad"),
+    { ...recipe("Stew"), difficulty: "Hard" },
+  ]);
+  await openCanCook();
+  const difficulty = screen.getByDisplayValue("All Difficulties");
+
+  // Only the match % hides Stew. The 100% match is not a hard recipe.
+  type(difficulty, "Hard");
+  screen.getByText("Your filters hide every recipe");
+  screen.getByText(/best match is 50%.*lower Min Match %/);
+
+  type(difficulty, "Medium");
+  screen.getByText("Your filters hide every recipe");
+  screen.getByText("Try adjusting your search or the difficulty");
+  expect(screen.queryByText(/best match is/)).toBeNull();
+
+  type(difficulty, "All");
+  type(screen.getByPlaceholderText("Search recipes..."), "zzz");
+  await screen.findByText("Try adjusting your search or the difficulty");
+});
+
+it("offers only the sort menu that has an effect", async () => {
+  render(<Recipes />);
+  await screen.findByText("Salad");
+  screen.getByDisplayValue("Most Recent");
+  fireEvent.click(screen.getByRole("button", { name: "Can Cook" }));
+  expect(screen.queryByDisplayValue("Most Recent")).toBeNull();
+  expect(screen.getAllByText("Sort by:")).toHaveLength(1);
 });

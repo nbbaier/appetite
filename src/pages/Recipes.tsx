@@ -41,6 +41,7 @@ import type { RecipeInput } from "../lib/validation";
 import type { Recipe, RecipeWithDetails, ShoppingList } from "../types";
 
 const PAGE_SIZE = 12;
+const LOAD_AHEAD_MARGIN = "1500px";
 const MAX_FILTER_VALUE = 100;
 const DIFFICULTY_ORDER = { Easy: 1, Medium: 2, Hard: 3 };
 
@@ -53,23 +54,30 @@ function parseFilter(text: string): number | null {
 }
 
 interface EmptyStateOptions {
+  /** Of the matches that fit the search and the difficulty, if there are any. */
+  bestFittingMatch: number | undefined;
   /** Undefined if there are no matches, or none have been loaded yet. */
   bestMatch: number | undefined;
   hasFailed: boolean;
-  isFilteredOut: boolean;
   isLoaded: boolean;
   showCanCookOnly: boolean;
 }
 
 /** Says why no recipe is listed, and what to do about it. */
 function getEmptyState({
+  bestFittingMatch,
   bestMatch,
   hasFailed,
-  isFilteredOut,
   isLoaded,
   showCanCookOnly,
 }: EmptyStateOptions) {
-  if (showCanCookOnly && !isLoaded) {
+  if (!showCanCookOnly) {
+    return {
+      title: "No recipes found",
+      hint: "Try adjusting your search or filter criteria",
+    };
+  }
+  if (!isLoaded) {
     return hasFailed
       ? {
           title: "Could not compare recipes with your pantry",
@@ -77,24 +85,33 @@ function getEmptyState({
         }
       : { title: "Comparing recipes with your pantry...", hint: "" };
   }
-  if (showCanCookOnly && !bestMatch) {
+  if (!bestMatch) {
     return {
       title: "No recipes found",
       hint: "Add more ingredients to your pantry to unlock more recipes",
     };
   }
-  if (showCanCookOnly && isFilteredOut) {
-    return {
-      title: "Your filters hide every recipe",
-      hint: `Your best match is ${bestMatch}%. Try a lower Min Match % or a higher Max Missing.`,
-    };
-  }
   return {
-    title: "No recipes found",
-    hint: showCanCookOnly
-      ? "Try adjusting your search"
-      : "Try adjusting your search or filter criteria",
+    title: "Your filters hide every recipe",
+    hint:
+      bestFittingMatch === undefined
+        ? "Try adjusting your search or the difficulty"
+        : `Your best match is ${bestFittingMatch}%. Try a lower Min Match % or a higher Max Missing.`,
   };
+}
+
+function RecipesLoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="text-center sm:text-left" role="alert">
+      <p className="font-medium">Couldn't load your recipes.</p>
+      <p className="mb-4 text-muted-foreground text-sm">
+        Check your connection, then try again.
+      </p>
+      <Button onClick={onRetry} variant="outline">
+        Try again
+      </Button>
+    </div>
+  );
 }
 
 function showSaveError(message: string, error: unknown) {
@@ -116,6 +133,8 @@ function RecipeContent() {
   const {
     recipes,
     loading,
+    hasLoaded,
+    loadRecipes,
     bookmarkedRecipes,
     selectedRecipe,
     recipeIngredients,
@@ -168,9 +187,22 @@ function RecipeContent() {
   );
   const [error, _setError] = useState<string | null>(null);
 
+  // Another selection or order starts with the first page again, so that a list
+  // that was scrolled far does not draw hundreds of cards at once.
   const debouncedSetSearchTerm = useRef(
-    debounce((value: string) => setSearchTerm(value), 300)
+    debounce((value: string) => {
+      setSearchTerm(value);
+      setRecipesToShow(PAGE_SIZE);
+    }, 300)
   ).current;
+  const changeDifficulty = (value: string) => {
+    setSelectedDifficulty(value);
+    setRecipesToShow(PAGE_SIZE);
+  };
+  const changeSortKey = (value: string) => {
+    setSortKey(value);
+    setRecipesToShow(PAGE_SIZE);
+  };
 
   const loadData = useCallback(
     throttle(async () => {
@@ -393,35 +425,57 @@ function RecipeContent() {
     canCookCount = `${completeMatches.length}${suffix}`;
   }
 
-  const matchesInRange = useMemo(
-    () =>
-      (matches ?? []).filter(
-        (match) =>
-          match.match_percentage >= (minMatch ?? 0) &&
-          match.missing_ingredients.length <=
-            (maxMissing ?? Number.POSITIVE_INFINITY)
-      ),
-    [matches, minMatch, maxMissing]
-  );
-
-  // The matched recipes, or the match itself where the recipe is not loaded
-  const canCookRecipes = useMemo(() => {
+  const minPercentage = minMatch ?? 0;
+  const maxMissingCount = maxMissing ?? Number.POSITIVE_INFINITY;
+  const canCook = useMemo(() => {
     const recipesById = new Map(recipes.map((recipe) => [recipe.id, recipe]));
-    const sortedMatches =
-      canCookSortKey === "missing"
-        ? [...matchesInRange].sort(
-            (a, b) =>
-              a.missing_ingredients.length - b.missing_ingredients.length
-          )
-        : matchesInRange; // Already sorted, by the exact percentage
-    return sortedMatches
-      .map((match) => recipesById.get(match.recipe_id) ?? match)
-      .filter((listed) =>
-        ("id" in listed ? listed.title : listed.recipe_title)
-          .toLowerCase()
-          .includes(searchTerm.toLowerCase())
+    const search = searchTerm.toLowerCase();
+    const inRange: RecipeMatchResult[] = [];
+    let bestFittingMatch: number | undefined;
+    let unknownDifficultyCount = 0;
+    for (const match of matches ?? []) {
+      const recipe = recipesById.get(match.recipe_id);
+      const title = recipe?.title ?? match.recipe_title;
+      const isInRange =
+        match.match_percentage >= minPercentage &&
+        match.missing_ingredients.length <= maxMissingCount;
+      const fitsSearch = title.toLowerCase().includes(search);
+      const fitsDifficulty =
+        selectedDifficulty === "All" ||
+        recipe?.difficulty === selectedDifficulty;
+      if (fitsSearch && fitsDifficulty) {
+        // The best ones come first
+        bestFittingMatch ??= match.match_percentage;
+        if (isInRange) {
+          inRange.push(match);
+        }
+      } else if (fitsSearch && isInRange && !recipe) {
+        unknownDifficultyCount += 1;
+      }
+    }
+    if (canCookSortKey === "missing") {
+      inRange.sort(
+        (a, b) => a.missing_ingredients.length - b.missing_ingredients.length
       );
-  }, [recipes, matchesInRange, canCookSortKey, searchTerm]);
+    }
+    return {
+      bestFittingMatch,
+      matches: inRange,
+      // The match itself stands in for a recipe that is not loaded
+      recipes: inRange.map(
+        (match) => recipesById.get(match.recipe_id) ?? match
+      ),
+      unknownDifficultyCount,
+    };
+  }, [
+    recipes,
+    matches,
+    searchTerm,
+    selectedDifficulty,
+    minPercentage,
+    maxMissingCount,
+    canCookSortKey,
+  ]);
 
   // Memoize expensive derived lists
   const filteredRecipes = useMemo(
@@ -466,7 +520,7 @@ function RecipeContent() {
     [filteredRecipes, sortKey]
   );
 
-  const listedRecipes = showCanCookOnly ? canCookRecipes : sortedRecipes;
+  const listedRecipes = showCanCookOnly ? canCook.recipes : sortedRecipes;
   const itemsToShow = showCanCookOnly ? matchesToShow : recipesToShow;
   const setItemsToShow = showCanCookOnly ? setMatchesToShow : setRecipesToShow;
 
@@ -475,32 +529,28 @@ function RecipeContent() {
     [listedRecipes, itemsToShow]
   );
 
-  useEffect(() => {
-    if (!showCanCookOnly && recipesToShow < sortedRecipes.length) {
-      // Progressive loading: load more recipes after idle or short delay.
-      // Not for matches: the best ones come first.
-      let handle: number;
-      let usedIdleCallback = false;
-      if (window.requestIdleCallback) {
-        handle = window.requestIdleCallback(() =>
-          setRecipesToShow(recipesToShow + PAGE_SIZE)
-        );
-        usedIdleCallback = true;
-      } else {
-        handle = window.setTimeout(
-          () => setRecipesToShow(recipesToShow + PAGE_SIZE),
-          500
-        );
+  // Lists more recipes shortly before the end of the list comes into view. A new
+  // observer after each page reports the end again if it is still near.
+  // Not for matches: the best ones come first.
+  const observeEnd = useCallback(
+    (end: HTMLDivElement | null) => {
+      if (showCanCookOnly || !end || !window.IntersectionObserver) {
+        return;
       }
-      return () => {
-        if (usedIdleCallback && window.cancelIdleCallback) {
-          window.cancelIdleCallback(handle);
-        } else {
-          clearTimeout(handle);
-        }
-      };
-    }
-  }, [showCanCookOnly, recipesToShow, sortedRecipes.length]);
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setRecipesToShow(recipesToShow + PAGE_SIZE);
+          }
+        },
+        // The margin only counts from the element that scrolls.
+        { root: end.closest("main"), rootMargin: LOAD_AHEAD_MARGIN }
+      );
+      observer.observe(end);
+      return () => observer.disconnect();
+    },
+    [showCanCookOnly, recipesToShow]
+  );
 
   // Add delete handler
   const handleDeleteRecipe = useCallback(async () => {
@@ -543,12 +593,15 @@ function RecipeContent() {
   ]);
 
   const emptyState = getEmptyState({
+    bestFittingMatch: canCook.bestFittingMatch,
     bestMatch: matches?.[0]?.match_percentage,
     hasFailed: matchesFailed,
-    isFilteredOut: matchesInRange.length === 0,
     isLoaded: matches !== null,
     showCanCookOnly,
   });
+
+  // Recipes added since the failed load are still listed below the error.
+  const showLoadError = !(hasLoaded || showCanCookOnly);
 
   const recipeFormModal = recipeForm && (
     <RecipeFormModal
@@ -573,35 +626,35 @@ function RecipeContent() {
   return (
     <>
       <div className="space-y-4 sm:space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-center sm:text-left">
-            <h1 className="font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
-              Recipe Discovery
-            </h1>
-            <p className="text-gray-600 text-sm sm:text-base">
-              Find delicious recipes to cook
-            </p>
-          </div>
-          <div className="flex items-center justify-center space-x-2 sm:justify-start">
+        {/* Stays in view, as wide as the page. Notifications open below it. */}
+        <div
+          className="sticky top-0 z-sticky -mx-4 -mt-2 mb-0 flex h-14 items-center justify-between gap-3 bg-background px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+          data-page-bar
+        >
+          <h1 className="truncate font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
+            Recipe Discovery
+          </h1>
+          <Button onClick={() => setRecipeForm({})} variant="default">
+            <Plus className="mr-1 h-4 w-4" /> Add Recipe
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-gray-600 text-sm sm:text-base">
+            Find delicious recipes to cook
+          </p>
+          <div className="flex items-center space-x-2">
             <span className="text-gray-600 text-sm">Can cook:</span>
             <Badge className="bg-green-100 text-green-800" variant="secondary">
               {canCookCount} recipes
             </Badge>
-            <Button
-              className="ml-4"
-              onClick={() => setRecipeForm({})}
-              variant="default"
-            >
-              <Plus className="mr-1 h-4 w-4" /> Add Recipe
-            </Button>
           </div>
         </div>
 
         {/* Search and Filter */}
         <RecipeFilters
-          onDifficultyChange={setSelectedDifficulty}
+          onDifficultyChange={changeDifficulty}
           onSearchChange={debouncedSetSearchTerm}
-          onSortKeyChange={setSortKey}
+          onSortKeyChange={changeSortKey}
           onToggleCanCook={() => setShowCanCookOnly((v) => !v)}
           searchTerm={searchTerm}
           selectedDifficulty={selectedDifficulty}
@@ -703,8 +756,10 @@ function RecipeContent() {
           </Card>
         )}
 
+        {showLoadError && <RecipesLoadError onRetry={loadRecipes} />}
+
         {/* Recipes Grid */}
-        {listedRecipes.length === 0 ? (
+        {listedRecipes.length === 0 && !showLoadError && (
           <Card>
             <CardContent className="py-8 text-center sm:py-12">
               <BookOpen className="mx-auto mb-4 h-10 w-10 text-gray-400 sm:h-12 sm:w-12" />
@@ -725,18 +780,27 @@ function RecipeContent() {
               )}
             </CardContent>
           </Card>
-        ) : (
+        )}
+        {listedRecipes.length > 0 && (
           <RecipeList
             bookmarkedRecipes={bookmarkedRecipes}
-            canCookMatches={showCanCookOnly ? matchesInRange : undefined}
+            canCookMatches={showCanCookOnly ? canCook.matches : undefined}
             onBookmark={handleBookmark}
             onSelectRecipe={openListedRecipe}
             recipes={visibleRecipes}
           />
         )}
 
+        {showCanCookOnly && canCook.unknownDifficultyCount > 0 && (
+          <p className="text-center text-gray-600 text-sm">
+            {canCook.unknownDifficultyCount} more{" "}
+            {canCook.unknownDifficultyCount === 1 ? "match" : "matches"} not
+            listed, because the difficulty could not be checked
+          </p>
+        )}
+
         {itemsToShow < listedRecipes.length && (
-          <div className="mt-6 flex justify-center">
+          <div className="mt-6 flex justify-center" ref={observeEnd}>
             <Button
               disabled={loading}
               onClick={throttle(

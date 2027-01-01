@@ -357,3 +357,58 @@ it("does not open the edit form after the details were closed", async () => {
   await act(async () => respond(withDetails("a")));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("says that the recipes could not be loaded, and can retry", async () => {
+  getAll.mockRejectedValue(new TypeError("Failed to fetch"));
+  render(<Recipes />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't load your recipes.");
+  expect(screen.queryByText("No recipes found")).toBeNull();
+  expect(showError).not.toHaveBeenCalled();
+
+  getAll.mockResolvedValue([recipe("a")]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("Recipe a");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps Add Recipe in the bar that stays in view", async () => {
+  render(<Recipes />);
+  const button = await screen.findByRole("button", { name: /Add Recipe/ });
+  const bar = button.closest("[data-page-bar]");
+  expect(bar?.className).toContain("sticky top-0");
+});
+
+it("lists more recipes when the end comes near, and fewer after a filter", async () => {
+  let reachEnd: () => void = vi.fn();
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      disconnect = vi.fn();
+      observe = observe;
+      constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+        reachEnd = () => report([{ isIntersecting: true }]);
+      }
+    }
+  );
+  getAll.mockResolvedValue(
+    Array.from({ length: 40 }, (_, index) => recipe(`${index}`))
+  );
+  render(<Recipes />);
+  await screen.findByText("Recipe 0");
+  const countCards = () =>
+    screen.getAllByRole("button", { name: /^Bookmark Recipe/ }).length;
+  for (const count of [12, 24, 36, 40]) {
+    expect(countCards()).toBe(count);
+    act(() => reachEnd());
+  }
+  // Observed again after each page, until everything is listed
+  expect(observe).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", { name: "Load More" })).toBeNull();
+
+  fireEvent.change(screen.getByDisplayValue("All Difficulties"), {
+    target: { value: "Easy" },
+  });
+  expect(countCards()).toBe(12);
+});

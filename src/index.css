@@ -114,6 +114,18 @@
     @apply bg-background text-foreground;
   }
 
+  /* The height of the sticky bar (h-14) on pages that have one. Notifications
+     open below it, so that its buttons can be used. */
+  :root:has([data-page-bar]) {
+    --page-bar-height: 3.5rem;
+  }
+
+  /* Scrolls what gets the focus clear of the bar. Not as padding of the scrolling
+     element: focusing a button in the bar would then scroll the page. */
+  [data-page-bar] ~ * :is(a, button, input, select) {
+    scroll-margin-top: calc(var(--page-bar-height) + 1rem);
+  }
+
   /* An open popup makes the page ignore the pointer, but not its toasts. Without
      this a click on a toast would go through to the page behind it. */
   [data-sonner-toast] {
