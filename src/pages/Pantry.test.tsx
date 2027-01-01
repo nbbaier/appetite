@@ -123,3 +123,15 @@ it("keeps the delete dialog open when a delete fails", async () => {
   expect(pantry.deleteIngredient).toHaveBeenCalledTimes(2);
   expect(notify).toHaveBeenCalledOnce();
 });
+
+it("shows each letter in the search box at once, and then filters", async () => {
+  render(<Pantry />);
+  const box = screen.getByPlaceholderText<HTMLInputElement>(
+    "Search ingredients..."
+  );
+  fireEvent.change(box, { target: { value: "r" } });
+  expect(box.value).toBe("r");
+  fireEvent.change(box, { target: { value: "ri" } });
+  await waitFor(() => expect(screen.queryByText("Milk")).toBeNull());
+  expect(box.value).toBe("ri");
+});
