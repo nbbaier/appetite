@@ -14,6 +14,8 @@ interface RecipeFormFieldProps {
   children: (control: ControlProps) => React.ReactNode;
   className?: string;
   error?: string;
+  /** For fields that show what they are in another way */
+  hideLabel?: boolean;
   label: string;
 }
 
@@ -22,13 +24,17 @@ export function RecipeFormField({
   children,
   className,
   error,
+  hideLabel = false,
   label,
 }: RecipeFormFieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   return (
     <div className={cn("min-w-0", className)}>
-      <label className="mb-1 block font-medium text-sm" htmlFor={id}>
+      <label
+        className={hideLabel ? "sr-only" : "mb-1 block font-medium text-sm"}
+        htmlFor={id}
+      >
         {label}
       </label>
       {children({

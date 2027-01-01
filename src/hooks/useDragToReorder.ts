@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const SCROLL_EDGE = 56;
 const MAX_SCROLL_PER_FRAME = 14;
+const HOLD_MS = 350;
+const MAX_HOLD_MOVEMENT = 8;
 const SCROLLABLE = /auto|scroll/;
 
 interface DragState {
@@ -14,7 +16,6 @@ interface DragState {
 interface Gesture {
   frame: number;
   from: number;
-  handle: HTMLElement;
   items: { bottom: number; middle: number; top: number }[];
   pointerId: number;
   pointerY: number;
@@ -77,10 +78,18 @@ function getScrollStep({ pointerY, scroller }: Gesture): number {
   return Math.round(share * MAX_SCROLL_PER_FRAME);
 }
 
+interface Hold {
+  pointerId: number;
+  timer: number;
+  x: number;
+  y: number;
+}
+
 /**
- * Reorders the children of a list by dragging a handle in each, with a mouse or
- * a finger. The list keeps its order until the drop: `getItemStyle` only shifts
- * the items. Keyboard users need another way, such as move buttons.
+ * Reorders the children of a list by dragging: with a mouse by the handle in
+ * each, with a finger by holding it anywhere but on a button or a field that is
+ * being edited. A finger that moves before that scrolls. The list keeps its order until the drop: the items are
+ * only shifted. Keyboard users need another way, such as move buttons.
  *
  * `items` must change whenever the order does: that ends a drag in progress.
  */
@@ -91,23 +100,49 @@ export function useDragToReorder(
 ) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const holdRef = useRef<Hold | null>(null);
   // The space the dragged item leaves, including the gap to the next one
   const [draggedSpace, setDraggedSpace] = useState(0);
 
+  const endHold = useCallback(() => {
+    clearTimeout(holdRef.current?.timer);
+    holdRef.current = null;
+  }, []);
+
   const endDrag = useCallback(() => {
-    const gesture = gestureRef.current;
-    if (gesture) {
+    endHold();
+    if (gestureRef.current) {
+      cancelAnimationFrame(gestureRef.current.frame);
       gestureRef.current = null;
-      cancelAnimationFrame(gesture.frame);
-      if (gesture.handle.hasPointerCapture(gesture.pointerId)) {
-        gesture.handle.releasePointerCapture(gesture.pointerId);
-      }
     }
     setDrag(null);
-  }, []);
+  }, [endHold]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the positions are those of the previous items
   useEffect(() => endDrag, [items, endDrag]);
+
+  // The browser asks whether a touch may scroll when it first moves, so this has
+  // to be in place before the drag. React only adds passive touch listeners.
+  useEffect(() => {
+    const list = listRef.current;
+    const keepFromScrolling = (event: TouchEvent) => {
+      if (gestureRef.current && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    // Android opens a menu when something is held.
+    const keepMenuClosed = (event: Event) => {
+      if (gestureRef.current || holdRef.current) {
+        event.preventDefault();
+      }
+    };
+    list?.addEventListener("touchmove", keepFromScrolling, { passive: false });
+    list?.addEventListener("contextmenu", keepMenuClosed);
+    return () => {
+      list?.removeEventListener("touchmove", keepFromScrolling);
+      list?.removeEventListener("contextmenu", keepMenuClosed);
+    };
+  }, [listRef]);
 
   const isDragging = drag !== null;
   useEffect(() => {
@@ -145,12 +180,11 @@ export function useDragToReorder(
     gesture.frame = requestAnimationFrame(followPointer);
   };
 
-  const startDrag = (from: number, event: React.PointerEvent<HTMLElement>) => {
+  const startDrag = (from: number, pointerId: number, clientY: number) => {
     const list = listRef.current;
-    if (!list || gestureRef.current || event.button !== 0) {
+    if (!list || gestureRef.current) {
       return;
     }
-    const handle = event.currentTarget;
     const measured = Array.from(list.children, (child) => {
       const { bottom, top } = child.getBoundingClientRect();
       return { bottom, middle: (top + bottom) / 2, top };
@@ -158,47 +192,18 @@ export function useDragToReorder(
     const gap = measured.length > 1 ? measured[1].top - measured[0].bottom : 0;
     setDraggedSpace(measured[from].bottom - measured[from].top + gap);
     const scroller = findScroller(list);
-    handle.setPointerCapture(event.pointerId);
     gestureRef.current = {
       frame: requestAnimationFrame(followPointer),
       from,
-      handle,
       items: measured,
-      pointerId: event.pointerId,
-      pointerY: event.clientY,
+      pointerId,
+      pointerY: clientY,
       scroller,
       startScroll: scroller.scrollTop,
-      startY: event.clientY,
+      startY: clientY,
     };
     setDrag({ from, offset: 0, to: from });
   };
-
-  const getHandleProps = (index: number) => ({
-    onLostPointerCapture: () => {
-      if (gestureRef.current) {
-        endDrag();
-      }
-    },
-    onPointerDown: (event: React.PointerEvent<HTMLElement>) =>
-      startDrag(index, event),
-    onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
-      if (gestureRef.current?.pointerId === event.pointerId) {
-        gestureRef.current.pointerY = event.clientY;
-      }
-    },
-    onPointerUp: (event: React.PointerEvent<HTMLElement>) => {
-      const gesture = gestureRef.current;
-      if (gesture?.pointerId !== event.pointerId) {
-        return;
-      }
-      gesture.pointerY = event.clientY;
-      const { from, to } = locate(gesture);
-      endDrag();
-      if (to !== from) {
-        onDrop(from, to);
-      }
-    },
-  });
 
   const getItemStyle = (index: number): React.CSSProperties | undefined => {
     if (!drag) {
@@ -217,9 +222,72 @@ export function useDragToReorder(
     return { transform: `translateY(${shift}px)` };
   };
 
+  const getHandleProps = (index: number) => ({
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse" && event.button === 0) {
+        // Touches are captured by the browser itself.
+        event.currentTarget.setPointerCapture(event.pointerId);
+        startDrag(index, event.pointerId, event.clientY);
+      }
+    },
+  });
+
+  const getItemProps = (index: number) => ({
+    onLostPointerCapture: (event: React.PointerEvent) => {
+      if (gestureRef.current?.pointerId === event.pointerId) {
+        endDrag();
+      }
+    },
+    onPointerCancel: endHold,
+    onPointerDown: (event: React.PointerEvent) => {
+      endHold();
+      const { clientX, clientY, pointerId, pointerType, target } = event;
+      const isBusy =
+        target instanceof Element &&
+        (target.closest("button") || target === document.activeElement);
+      if (pointerType !== "mouse" && !isBusy) {
+        holdRef.current = {
+          pointerId,
+          timer: window.setTimeout(() => {
+            holdRef.current = null;
+            startDrag(index, pointerId, clientY);
+          }, HOLD_MS),
+          x: clientX,
+          y: clientY,
+        };
+      }
+    },
+    onPointerMove: ({ clientX, clientY, pointerId }: React.PointerEvent) => {
+      const hold = holdRef.current;
+      if (
+        hold?.pointerId === pointerId &&
+        Math.hypot(clientX - hold.x, clientY - hold.y) > MAX_HOLD_MOVEMENT
+      ) {
+        endHold();
+      }
+      if (gestureRef.current?.pointerId === pointerId) {
+        gestureRef.current.pointerY = clientY;
+      }
+    },
+    onPointerUp: ({ clientY, pointerId }: React.PointerEvent) => {
+      endHold();
+      const gesture = gestureRef.current;
+      if (gesture?.pointerId !== pointerId) {
+        return;
+      }
+      gesture.pointerY = clientY;
+      const { from, to } = locate(gesture);
+      endDrag();
+      if (to !== from) {
+        onDrop(from, to);
+      }
+    },
+    style: getItemStyle(index),
+  });
+
   return {
     draggedIndex: drag?.from ?? null,
     getHandleProps,
-    getItemStyle,
+    getItemProps,
   };
 }
