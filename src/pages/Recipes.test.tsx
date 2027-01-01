@@ -357,3 +357,17 @@ it("does not open the edit form after the details were closed", async () => {
   await act(async () => respond(withDetails("a")));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("says that the recipes could not be loaded, and can retry", async () => {
+  getAll.mockRejectedValue(new TypeError("Failed to fetch"));
+  render(<Recipes />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't load your recipes.");
+  expect(screen.queryByText("No recipes found")).toBeNull();
+  expect(showError).not.toHaveBeenCalled();
+
+  getAll.mockResolvedValue([recipe("a")]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("Recipe a");
+  expect(screen.queryByRole("alert")).toBeNull();
+});

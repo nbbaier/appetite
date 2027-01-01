@@ -32,6 +32,8 @@ interface RecipeContextType {
   deleteRecipe: (id: string) => Promise<boolean>;
   /** State of the open recipe's ingredients and steps. Empty unless "ready". */
   detailsStatus: DetailsStatus;
+  /** True once a load succeeded. Until then `recipes` is not the whole list. */
+  hasLoaded: boolean;
   /** True while the list is loading. */
   loading: boolean;
   /** Opens a recipe and loads its ingredients and steps. */
@@ -83,6 +85,7 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [bookmarkedRecipes, setBookmarkedRecipes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [recipeIngredients, setRecipeIngredients] = useState<
     RecipeIngredient[]
@@ -125,6 +128,7 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       setRecipes(
         getChanges().reduce((list, change) => change.recipes(list), filtered)
       );
+      setHasLoaded(true);
       if (user) {
         const bookmarks = await bookmarkService.getUserBookmarks(user.id);
         if (loadId === appliedLoadRef.current) {
@@ -313,6 +317,7 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     () => ({
       recipes,
       loading,
+      hasLoaded,
       bookmarkedRecipes,
       selectedRecipe,
       detailsStatus,
@@ -330,6 +335,7 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     [
       recipes,
       loading,
+      hasLoaded,
       bookmarkedRecipes,
       selectedRecipe,
       detailsStatus,

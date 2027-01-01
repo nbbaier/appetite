@@ -97,6 +97,20 @@ function getEmptyState({
   };
 }
 
+function RecipesLoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="text-center sm:text-left" role="alert">
+      <p className="font-medium">Couldn't load your recipes.</p>
+      <p className="mb-4 text-muted-foreground text-sm">
+        Check your connection, then try again.
+      </p>
+      <Button onClick={onRetry} variant="outline">
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 function showSaveError(message: string, error: unknown) {
   console.error(message, error);
   toast.error(message, { description: handleApiError(error) });
@@ -116,6 +130,8 @@ function RecipeContent() {
   const {
     recipes,
     loading,
+    hasLoaded,
+    loadRecipes,
     bookmarkedRecipes,
     selectedRecipe,
     recipeIngredients,
@@ -550,6 +566,9 @@ function RecipeContent() {
     showCanCookOnly,
   });
 
+  // Recipes added since the failed load are still listed below the error.
+  const showLoadError = !(hasLoaded || showCanCookOnly);
+
   const recipeFormModal = recipeForm && (
     <RecipeFormModal
       editing={recipeForm.editing}
@@ -703,8 +722,10 @@ function RecipeContent() {
           </Card>
         )}
 
+        {showLoadError && <RecipesLoadError onRetry={loadRecipes} />}
+
         {/* Recipes Grid */}
-        {listedRecipes.length === 0 ? (
+        {listedRecipes.length === 0 && !showLoadError && (
           <Card>
             <CardContent className="py-8 text-center sm:py-12">
               <BookOpen className="mx-auto mb-4 h-10 w-10 text-gray-400 sm:h-12 sm:w-12" />
@@ -725,7 +746,8 @@ function RecipeContent() {
               )}
             </CardContent>
           </Card>
-        ) : (
+        )}
+        {listedRecipes.length > 0 && (
           <RecipeList
             bookmarkedRecipes={bookmarkedRecipes}
             canCookMatches={showCanCookOnly ? matchesInRange : undefined}
