@@ -1,10 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type React from "react";
-import { useEffect, useId } from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import { type RecipeInput, recipeInputSchema } from "../../lib/validation";
 import type { RecipeWithDetails } from "../../types";
 import { Button } from "../ui/button";
+import { Dialog, DialogClose, DialogTitle } from "../ui/dialog";
 import { RecipeFormField } from "./RecipeFormField";
 import { RecipeIngredientFields } from "./RecipeIngredientFields";
 import { RecipeStepFields } from "./RecipeStepFields";
@@ -68,22 +68,7 @@ export function RecipeFormModal({
     register,
     formState: { errors, isDirty, isSubmitting },
   } = form;
-  const headingId = useId();
   const submitLabel = editing ? "Update" : "Add";
-
-  const closeUnlessUnsaved = () => {
-    if (isSubmitting) {
-      return;
-    }
-    if (
-      isDirty &&
-      // biome-ignore lint/suspicious/noAlert: same native confirm as for deleting a recipe
-      !window.confirm("Discard your changes to this recipe?")
-    ) {
-      return;
-    }
-    onClose();
-  };
 
   const handleSave = (event: React.FormEvent) => {
     if (isSubmitting) {
@@ -93,33 +78,30 @@ export function RecipeFormModal({
     handleSubmit(onSave)(event);
   };
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeUnlessUnsaved();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  });
-
   return (
-    <div className="fixed inset-0 z-modal flex items-center justify-center bg-black/50 p-2 sm:p-4">
+    <Dialog
+      aria-describedby={undefined}
+      busy={isSubmitting}
+      className="max-w-3xl"
+      discardQuestion={isDirty && "Discard your changes to this recipe?"}
+      onClose={onClose}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        form.setFocus("title");
+      }}
+    >
       <FormProvider {...form}>
         <form
-          aria-labelledby={headingId}
-          aria-modal="true"
-          className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-lg"
+          className="flex min-h-0 flex-1 flex-col"
           noValidate
           onSubmit={handleSave}
-          role="dialog"
         >
-          <h2 className="border-b px-4 py-3 font-bold text-lg" id={headingId}>
+          <DialogTitle className="border-b py-3.5 pr-14 pl-4 font-bold">
             {editing ? "Edit Recipe" : "Add Recipe"}
-          </h2>
+          </DialogTitle>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
             <RecipeFormField error={errors.title?.message} label="Title">
-              {(props) => <input autoFocus {...props} {...register("title")} />}
+              {(props) => <input {...props} {...register("title")} />}
             </RecipeFormField>
             <RecipeFormField
               error={errors.description?.message}
@@ -207,20 +189,17 @@ export function RecipeFormModal({
             <RecipeStepFields />
           </div>
           <div className="flex justify-end gap-2 border-t px-4 py-3">
-            <Button
-              disabled={isSubmitting}
-              onClick={closeUnlessUnsaved}
-              type="button"
-              variant="ghost"
-            >
-              Cancel
-            </Button>
+            <DialogClose asChild>
+              <Button disabled={isSubmitting} type="button" variant="ghost">
+                Cancel
+              </Button>
+            </DialogClose>
             <Button disabled={isSubmitting} type="submit">
               {isSubmitting ? "Saving..." : submitLabel}
             </Button>
           </div>
         </form>
       </FormProvider>
-    </div>
+    </Dialog>
   );
 }

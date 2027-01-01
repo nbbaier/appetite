@@ -216,6 +216,8 @@ export function AutocompleteInput({
       <div className="relative">
         <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 transform text-gray-400" />
         <input
+          // A popup around this field stays open when Escape closes the list.
+          data-takes-escape={isOpen || undefined}
           className={cn(
             "w-full rounded-lg border border-gray-300 py-2 pr-4 pl-10 text-sm focus:border-primary focus:outline-hidden focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50",
             className

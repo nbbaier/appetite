@@ -70,6 +70,8 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({
       onClick={onClick}
       onFocus={prefetchRecipeDetailModal}
       onMouseEnter={prefetchRecipeDetailModal}
+      // A click focuses the card, so that the focus can return here.
+      tabIndex={-1}
     >
       <div className="relative">
         <img

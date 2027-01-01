@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   clearCache,
@@ -132,4 +138,32 @@ it("passes a purchase on to the pantry context", async () => {
   await waitFor(() =>
     expect(pantry.applySavedIngredient).toHaveBeenCalledWith(savedMilk)
   );
+});
+
+it("stays open while a recipe is added, and after that failed", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  vi.spyOn(recipeService, "getAll").mockResolvedValue([
+    { id: "r1", title: "Pilaf" },
+  ] as never);
+  let fail: (error: Error) => void = vi.fn();
+  const add = vi.spyOn(shoppingListService, "createFromRecipe");
+  add.mockReturnValue(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    })
+  );
+  await openModal();
+  const recipeButton = await screen.findByRole("button", { name: "Pilaf" });
+  fireEvent.click(recipeButton);
+  fireEvent.click(recipeButton);
+  const pressEscape = () => fireEvent.keyDown(document, { key: "Escape" });
+  pressEscape();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+
+  await act(async () => fail(new Error("offline")));
+  expect(add).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledWith("offline", { type: "error" });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  pressEscape();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
