@@ -53,23 +53,30 @@ function parseFilter(text: string): number | null {
 }
 
 interface EmptyStateOptions {
+  /** Of the matches that fit the search and the difficulty, if there are any. */
+  bestFittingMatch: number | undefined;
   /** Undefined if there are no matches, or none have been loaded yet. */
   bestMatch: number | undefined;
   hasFailed: boolean;
-  isFilteredOut: boolean;
   isLoaded: boolean;
   showCanCookOnly: boolean;
 }
 
 /** Says why no recipe is listed, and what to do about it. */
 function getEmptyState({
+  bestFittingMatch,
   bestMatch,
   hasFailed,
-  isFilteredOut,
   isLoaded,
   showCanCookOnly,
 }: EmptyStateOptions) {
-  if (showCanCookOnly && !isLoaded) {
+  if (!showCanCookOnly) {
+    return {
+      title: "No recipes found",
+      hint: "Try adjusting your search or filter criteria",
+    };
+  }
+  if (!isLoaded) {
     return hasFailed
       ? {
           title: "Could not compare recipes with your pantry",
@@ -77,23 +84,18 @@ function getEmptyState({
         }
       : { title: "Comparing recipes with your pantry...", hint: "" };
   }
-  if (showCanCookOnly && !bestMatch) {
+  if (!bestMatch) {
     return {
       title: "No recipes found",
       hint: "Add more ingredients to your pantry to unlock more recipes",
     };
   }
-  if (showCanCookOnly && isFilteredOut) {
-    return {
-      title: "Your filters hide every recipe",
-      hint: `Your best match is ${bestMatch}%. Try a lower Min Match % or a higher Max Missing.`,
-    };
-  }
   return {
-    title: "No recipes found",
-    hint: showCanCookOnly
-      ? "Try adjusting your search"
-      : "Try adjusting your search or filter criteria",
+    title: "Your filters hide every recipe",
+    hint:
+      bestFittingMatch === undefined
+        ? "Try adjusting your search or the difficulty"
+        : `Your best match is ${bestFittingMatch}%. Try a lower Min Match % or a higher Max Missing.`,
   };
 }
 
@@ -409,35 +411,57 @@ function RecipeContent() {
     canCookCount = `${completeMatches.length}${suffix}`;
   }
 
-  const matchesInRange = useMemo(
-    () =>
-      (matches ?? []).filter(
-        (match) =>
-          match.match_percentage >= (minMatch ?? 0) &&
-          match.missing_ingredients.length <=
-            (maxMissing ?? Number.POSITIVE_INFINITY)
-      ),
-    [matches, minMatch, maxMissing]
-  );
-
-  // The matched recipes, or the match itself where the recipe is not loaded
-  const canCookRecipes = useMemo(() => {
+  const minPercentage = minMatch ?? 0;
+  const maxMissingCount = maxMissing ?? Number.POSITIVE_INFINITY;
+  const canCook = useMemo(() => {
     const recipesById = new Map(recipes.map((recipe) => [recipe.id, recipe]));
-    const sortedMatches =
-      canCookSortKey === "missing"
-        ? [...matchesInRange].sort(
-            (a, b) =>
-              a.missing_ingredients.length - b.missing_ingredients.length
-          )
-        : matchesInRange; // Already sorted, by the exact percentage
-    return sortedMatches
-      .map((match) => recipesById.get(match.recipe_id) ?? match)
-      .filter((listed) =>
-        ("id" in listed ? listed.title : listed.recipe_title)
-          .toLowerCase()
-          .includes(searchTerm.toLowerCase())
+    const search = searchTerm.toLowerCase();
+    const inRange: RecipeMatchResult[] = [];
+    let bestFittingMatch: number | undefined;
+    let unknownDifficultyCount = 0;
+    for (const match of matches ?? []) {
+      const recipe = recipesById.get(match.recipe_id);
+      const title = recipe?.title ?? match.recipe_title;
+      const isInRange =
+        match.match_percentage >= minPercentage &&
+        match.missing_ingredients.length <= maxMissingCount;
+      const fitsSearch = title.toLowerCase().includes(search);
+      const fitsDifficulty =
+        selectedDifficulty === "All" ||
+        recipe?.difficulty === selectedDifficulty;
+      if (fitsSearch && fitsDifficulty) {
+        // The best ones come first
+        bestFittingMatch ??= match.match_percentage;
+        if (isInRange) {
+          inRange.push(match);
+        }
+      } else if (fitsSearch && isInRange && !recipe) {
+        unknownDifficultyCount += 1;
+      }
+    }
+    if (canCookSortKey === "missing") {
+      inRange.sort(
+        (a, b) => a.missing_ingredients.length - b.missing_ingredients.length
       );
-  }, [recipes, matchesInRange, canCookSortKey, searchTerm]);
+    }
+    return {
+      bestFittingMatch,
+      matches: inRange,
+      // The match itself stands in for a recipe that is not loaded
+      recipes: inRange.map(
+        (match) => recipesById.get(match.recipe_id) ?? match
+      ),
+      unknownDifficultyCount,
+    };
+  }, [
+    recipes,
+    matches,
+    searchTerm,
+    selectedDifficulty,
+    minPercentage,
+    maxMissingCount,
+    canCookSortKey,
+  ]);
 
   // Memoize expensive derived lists
   const filteredRecipes = useMemo(
@@ -482,7 +506,7 @@ function RecipeContent() {
     [filteredRecipes, sortKey]
   );
 
-  const listedRecipes = showCanCookOnly ? canCookRecipes : sortedRecipes;
+  const listedRecipes = showCanCookOnly ? canCook.recipes : sortedRecipes;
   const itemsToShow = showCanCookOnly ? matchesToShow : recipesToShow;
   const setItemsToShow = showCanCookOnly ? setMatchesToShow : setRecipesToShow;
 
@@ -559,9 +583,9 @@ function RecipeContent() {
   ]);
 
   const emptyState = getEmptyState({
+    bestFittingMatch: canCook.bestFittingMatch,
     bestMatch: matches?.[0]?.match_percentage,
     hasFailed: matchesFailed,
-    isFilteredOut: matchesInRange.length === 0,
     isLoaded: matches !== null,
     showCanCookOnly,
   });
@@ -750,11 +774,19 @@ function RecipeContent() {
         {listedRecipes.length > 0 && (
           <RecipeList
             bookmarkedRecipes={bookmarkedRecipes}
-            canCookMatches={showCanCookOnly ? matchesInRange : undefined}
+            canCookMatches={showCanCookOnly ? canCook.matches : undefined}
             onBookmark={handleBookmark}
             onSelectRecipe={openListedRecipe}
             recipes={visibleRecipes}
           />
+        )}
+
+        {showCanCookOnly && canCook.unknownDifficultyCount > 0 && (
+          <p className="text-center text-gray-600 text-sm">
+            {canCook.unknownDifficultyCount} more{" "}
+            {canCook.unknownDifficultyCount === 1 ? "match" : "matches"} not
+            listed, because the difficulty could not be checked
+          </p>
         )}
 
         {itemsToShow < listedRecipes.length && (

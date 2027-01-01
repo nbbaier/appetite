@@ -56,23 +56,26 @@ export const RecipeFilters: React.FC<RecipeFiltersProps> = ({
           <option value="Hard">Hard</option>
         </select>
       </div>
-      <div className="flex items-center space-x-2">
-        <label className="text-gray-600 text-sm" htmlFor="sort">
-          Sort by:
-        </label>
-        <select
-          className="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-hidden focus:ring-2 focus:ring-primary/20"
-          id="sort"
-          onChange={(e) => onSortKeyChange(e.target.value)}
-          value={sortKey}
-        >
-          {SORT_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {/* Can Cook has its own sort menu */}
+      {!showCanCookOnly && (
+        <div className="flex items-center space-x-2">
+          <label className="text-gray-600 text-sm" htmlFor="sort">
+            Sort by:
+          </label>
+          <select
+            className="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-hidden focus:ring-2 focus:ring-primary/20"
+            id="sort"
+            onChange={(e) => onSortKeyChange(e.target.value)}
+            value={sortKey}
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <Button
         className="flex items-center justify-center space-x-2 text-sm sm:text-base"
         onClick={onToggleCanCook}
