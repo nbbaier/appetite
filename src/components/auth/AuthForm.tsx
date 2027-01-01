@@ -115,15 +115,13 @@ function AuthFormRaw({ initialMode, preserveLocation }: AuthFormProps) {
             </CardTitle>
             <CardDescription className="text-pretty text-base">
               {isSignUp
-                ? "Start your AI-powered cooking journey today"
-                : "Your intelligent cooking companion awaits"}
+                ? "Cook more of what you have and waste less"
+                : "Sign in to your pantry and recipes"}
             </CardDescription>
             <div className="flex items-center justify-center space-x-2 pt-2">
               <span className="rounded-full bg-emerald-100 px-2 py-1 font-medium text-emerald-700 text-xs">
                 Beta
               </span>
-              <span className="text-muted-foreground text-xs">•</span>
-              <span className="text-muted-foreground text-xs">AI-Powered</span>
             </div>
           </div>
         </CardHeader>

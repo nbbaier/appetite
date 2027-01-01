@@ -2,6 +2,7 @@ import { ChefHat, Sparkles } from "lucide-react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
+import { AI_ENABLED } from "../lib/features";
 
 const features = [
   {
@@ -17,10 +18,15 @@ const features = [
     title: "Shopping Lists",
     description: "Easily create, manage, and share shopping lists.",
   },
-  {
-    title: "AI Chat Assistant",
-    description: "Ask anything about recipes, ingredients, or meal planning.",
-  },
+  ...(AI_ENABLED
+    ? [
+        {
+          title: "AI Chat Assistant",
+          description:
+            "Ask anything about recipes, ingredients, or meal planning.",
+        },
+      ]
+    : []),
   {
     title: "Food Waste Reduction",
     description: "Use leftovers and optimize your grocery spending.",
@@ -39,8 +45,7 @@ export default function LandingPage() {
           Appetite: Smarter Cooking, Less Waste
         </h1>
         <p className="mb-6 max-w-md text-center text-base text-gray-700 sm:max-w-xl sm:text-lg">
-          Discover delicious recipes, manage your pantry, and reduce food waste
-          with AI-powered assistance.
+          Discover delicious recipes, manage your pantry, and reduce food waste.
         </p>
         <Button
           asChild

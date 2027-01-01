@@ -44,7 +44,7 @@ function HeaderRaw({ onMenuClick }: HeaderProps) {
                   </span>
                 </div>
                 <p className="hidden text-muted-foreground text-xs sm:block">
-                  AI-Powered Cooking Assistant
+                  Cook more, waste less
                 </p>
               </div>
             </div>

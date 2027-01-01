@@ -47,6 +47,7 @@ import { useSettings } from "../contexts/SettingsContext";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
 import { daysUntil, parseCalendarDate } from "../lib/dates";
 import { handleApiError } from "../lib/errorUtils";
+import { AI_ENABLED } from "../lib/features";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Ingredient } from "../types";
 
@@ -562,19 +563,21 @@ export function Pantry() {
             <Plus className="size-4" />
             <span>Add Ingredient</span>
           </Button>
-          <Button
-            className="flex items-center justify-center space-x-2 text-sm sm:text-base"
-            disabled={isSaving}
-            onClick={() => {
-              setShowNaturalLanguageInput(true);
-              setShowAddForm(false);
-              setShowExpirationMonitor(false);
-            }}
-            variant={showNaturalLanguageInput ? "default" : "outline"}
-          >
-            <MessageCircle className="size-4" />
-            <span>Add from Text</span>
-          </Button>
+          {AI_ENABLED && (
+            <Button
+              className="flex items-center justify-center space-x-2 text-sm sm:text-base"
+              disabled={isSaving}
+              onClick={() => {
+                setShowNaturalLanguageInput(true);
+                setShowAddForm(false);
+                setShowExpirationMonitor(false);
+              }}
+              variant={showNaturalLanguageInput ? "default" : "outline"}
+            >
+              <MessageCircle className="size-4" />
+              <span>Add from Text</span>
+            </Button>
+          )}
           {ingredientsWithExpiration.length > 0 && (
             <Button
               className="flex items-center justify-center space-x-2 text-sm sm:text-base"

@@ -3,6 +3,7 @@
 import React from "react";
 import { AlertCircle, Check, Wand2 } from "lucide-react";
 import { useCallback, useState } from "react";
+import { AI_ENABLED } from "../../lib/features";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 
@@ -125,35 +126,37 @@ function SmartCategorySelectorRaw({
             </option>
           ))}
         </select>
-        <Button
-          aria-label="Smart Suggest"
-          className="flex h-10 items-center border border-secondary-300 px-3 text-sm shadow-none"
-          disabled={!ingredientName.trim() || isAnalyzing || disabled}
-          onClick={analyzeCategory}
-          size={undefined}
-          title="Suggest category based on ingredient name"
-          type="button"
-          variant="outline"
-        >
-          {isAnalyzing ? (
-            <svg
-              aria-hidden="true"
-              className="h-4 w-4 animate-spin"
-              viewBox="0 0 24 24"
-            >
-              <circle
-                cx="12"
-                cy="12"
-                fill="none"
-                r="10"
-                stroke="currentColor"
-                strokeWidth="4"
-              />
-            </svg>
-          ) : (
-            <Wand2 className="h-4 w-4" />
-          )}
-        </Button>
+        {AI_ENABLED && (
+          <Button
+            aria-label="Smart Suggest"
+            className="flex h-10 items-center border border-secondary-300 px-3 text-sm shadow-none"
+            disabled={!ingredientName.trim() || isAnalyzing || disabled}
+            onClick={analyzeCategory}
+            size={undefined}
+            title="Suggest category based on ingredient name"
+            type="button"
+            variant="outline"
+          >
+            {isAnalyzing ? (
+              <svg
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  cx="12"
+                  cy="12"
+                  fill="none"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                />
+              </svg>
+            ) : (
+              <Wand2 className="h-4 w-4" />
+            )}
+          </Button>
+        )}
       </div>
 
       {/* Smart Suggestion Banner */}
