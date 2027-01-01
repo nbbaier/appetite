@@ -92,6 +92,7 @@ export function Shopping() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [showListForm, setShowListForm] = useState(false);
   const [showRecipeModal, setShowRecipeModal] = useState(false);
+  const [addingFromRecipe, setAddingFromRecipe] = useState(false);
   const [editingItem, setEditingItem] = useState<ShoppingListItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleteListDialogOpen, setDeleteListDialogOpen] = useState(false);
@@ -143,9 +144,6 @@ export function Shopping() {
     setShowRecipeModal(true);
     recipePicker.load();
   };
-
-  // Stable: the modal resets its search whenever onClose changes
-  const closeRecipeModal = useCallback(() => setShowRecipeModal(false), []);
 
   const loadListItems = useCallback(async () => {
     if (!selectedList) {
@@ -399,6 +397,7 @@ export function Shopping() {
       return;
     }
 
+    setAddingFromRecipe(true);
     try {
       setError(null);
       await shoppingListService.createFromRecipe(
@@ -413,6 +412,8 @@ export function Shopping() {
       setError(message);
       notify(message, { type: "error" });
       logError(error, "Shopping.addFromRecipe");
+    } finally {
+      setAddingFromRecipe(false);
     }
   };
 
@@ -676,15 +677,17 @@ export function Shopping() {
       )}
 
       {/* Add From Recipe Modal */}
-      <AddFromRecipeModal
-        availableRecipes={recipePicker.recipes}
-        error={recipePicker.error}
-        loading={recipePicker.loading}
-        onAddFromRecipe={addFromRecipe}
-        onClose={closeRecipeModal}
-        onRetry={recipePicker.load}
-        visible={showRecipeModal}
-      />
+      {showRecipeModal && (
+        <AddFromRecipeModal
+          adding={addingFromRecipe}
+          availableRecipes={recipePicker.recipes}
+          error={recipePicker.error}
+          loading={recipePicker.loading}
+          onAddFromRecipe={addFromRecipe}
+          onClose={() => setShowRecipeModal(false)}
+          onRetry={recipePicker.load}
+        />
+      )}
 
       {error && (
         <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700 text-sm">

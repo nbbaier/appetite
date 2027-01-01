@@ -1,10 +1,4 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RecipeFormModal } from "./RecipeFormModal";
 
@@ -23,6 +17,8 @@ afterEach(() => {
 
 const press = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
+const pressEscape = () =>
+  fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
@@ -142,16 +138,29 @@ it("asks before it throws typed text away", () => {
   render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
   type("Title", "Soup");
   confirm.mockReturnValueOnce(false);
-  fireEvent.keyDown(window, { key: "Escape" });
+  pressEscape();
   expect(onClose).not.toHaveBeenCalled();
   confirm.mockReturnValueOnce(true);
   press("Cancel");
   expect(onClose).toHaveBeenCalledOnce();
+  expect(confirm).toHaveBeenCalledTimes(2);
 });
 
-it("closes an untouched form without a question", async () => {
+it("asks once for the X and for a click outside too", () => {
   render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
-  await act(async () => fireEvent.keyDown(window, { key: "Escape" }));
+  type("Title", "Soup");
+  press("Close");
+  const overlay = screen.getByRole("dialog").parentElement as HTMLElement;
+  fireEvent.pointerDown(overlay);
+  fireEvent.click(overlay);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(field("Title").value).toBe("Soup");
+});
+
+it("closes an untouched form without a question", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  pressEscape();
   expect(onClose).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
 });

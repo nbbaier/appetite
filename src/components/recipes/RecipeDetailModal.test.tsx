@@ -53,9 +53,9 @@ describe("RecipeDetailModal", () => {
   it("calls onClose when close button is clicked", () => {
     const onClose = vi.fn();
     render(<RecipeDetailModal {...baseProps} onClose={onClose} />);
-    // The close button has no accessible name, so select the first button
-    const btn = screen.getAllByRole("button")[0];
-    fireEvent.click(btn);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close recipe details" })
+    );
     expect(onClose).toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 import debounce from "lodash.debounce";
 import throttle from "lodash.throttle";
-import { BookOpen, Plus, Sparkles, Utensils, X } from "lucide-react";
+import { BookOpen, Plus, Sparkles, Utensils } from "lucide-react";
 import {
   type ChangeEvent,
   useCallback,
@@ -16,13 +16,13 @@ import { RecipeFormModal } from "../components/recipes/RecipeFormModal";
 import { RecipeList } from "../components/recipes/RecipeList";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Card, CardContent, CardHeader } from "../components/ui/card";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../components/ui/card";
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogTitle,
+} from "../components/ui/dialog";
 import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
 import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
@@ -155,6 +155,8 @@ function RecipeContent() {
     editing?: RecipeWithDetails;
   } | null>(null);
   const [openingEdit, setOpeningEdit] = useState(false);
+  // Goes up when the details close, so the edit form does not open after that.
+  const latestEditRef = useRef(0);
   const [deletingRecipe, setDeletingRecipe] = useState(false);
   // As typed, so that a field can be emptied while editing it
   const [minMatchText, setMinMatchText] = useState("70");
@@ -255,15 +257,31 @@ function RecipeContent() {
 
   const closeRecipeForm = useCallback(() => setRecipeForm(null), []);
 
+  const closeRecipe = () => {
+    latestEditRef.current += 1;
+    setOpeningEdit(false);
+    setSelectedRecipe(null);
+  };
+
+  const closeAddToShopping = () => {
+    setShowAddToShoppingModal(false);
+    setSelectedShoppingListId("");
+  };
+
   // Saving replaces the whole recipe, so the form must start from what is in the
   // database now, not from what this page loaded earlier.
   const openEditRecipe = useCallback(async () => {
     if (!selectedRecipe) {
       return;
     }
+    const editId = latestEditRef.current;
+    const isClosed = () => editId !== latestEditRef.current;
     setOpeningEdit(true);
     try {
       const editing = await recipeService.getWithDetails(selectedRecipe.id);
+      if (isClosed()) {
+        return;
+      }
       if (editing) {
         setRecipeForm({ editing });
       } else {
@@ -272,9 +290,13 @@ function RecipeContent() {
         });
       }
     } catch (error) {
-      showSaveError("Could not open the recipe", error);
+      if (!isClosed()) {
+        showSaveError("Could not open the recipe", error);
+      }
     } finally {
-      setOpeningEdit(false);
+      if (!isClosed()) {
+        setOpeningEdit(false);
+      }
     }
   }, [selectedRecipe]);
 
@@ -550,7 +572,7 @@ function RecipeContent() {
 
   return (
     <>
-      <div className="space-y-4 sm:space-y-6" inert={recipeForm !== null}>
+      <div className="space-y-4 sm:space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-center sm:text-left">
             <h1 className="font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
@@ -752,16 +774,11 @@ function RecipeContent() {
             loadFailed={detailsStatus === "error"}
             loading={detailsStatus === "loading"}
             onBookmark={handleBookmark}
-            onClose={() => {
-              setSelectedRecipe(null);
-              setShowAddToShoppingModal(false);
-              setShowCreateLeftoverModal(false);
-              setSelectedShoppingListId("");
-            }}
+            onClose={closeRecipe}
             onDelete={handleDeleteRecipe}
             onEdit={openEditRecipe}
             onRetry={() => loadRecipeDetails(selectedRecipe)}
-            open={!recipeForm}
+            open
             openingEdit={openingEdit}
             recipe={selectedRecipe}
             selectedShoppingListId={selectedShoppingListId}
@@ -776,200 +793,168 @@ function RecipeContent() {
 
         {/* Add to Shopping List Modal */}
         {showAddToShoppingModal && selectedRecipe && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <Card className="w-full max-w-md">
-              <CardHeader className="pb-3 sm:pb-6">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-lg sm:text-xl">
-                    Add to Shopping List
-                  </CardTitle>
-                  <Button
-                    onClick={() => {
-                      setShowAddToShoppingModal(false);
-                      setSelectedShoppingListId("");
-                    }}
-                    size="icon"
-                    variant="ghost"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-                <CardDescription>
-                  Add missing ingredients from "{selectedRecipe.title}" to your
-                  shopping list
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Missing Ingredients Preview */}
-                <div className="rounded-lg border border-orange-200 bg-orange-50 p-3">
-                  <h4 className="mb-2 font-medium text-orange-900 text-sm">
-                    Missing Ingredients ({getMissingIngredients().length}
-                    ):
-                  </h4>
-                  <div className="space-y-1">
-                    {getMissingIngredients()
-                      .slice(0, 5)
-                      .map((ingredient) => (
-                        <div
-                          className="text-orange-800 text-xs"
-                          key={`${ingredient.ingredient_name}-${ingredient.quantity}-${ingredient.unit}`}
-                        >
-                          • {ingredient.ingredient_name} ({ingredient.quantity}{" "}
-                          {ingredient.unit})
-                        </div>
-                      ))}
-                    {getMissingIngredients().length > 5 && (
-                      <div className="text-orange-600 text-xs italic">
-                        ...and {getMissingIngredients().length - 5} more
+          <Dialog
+            busy={addingToShopping}
+            className="max-w-md"
+            onClose={closeAddToShopping}
+          >
+            <CardHeader className="pr-14 pb-3 sm:pb-6">
+              <DialogTitle className="sm:text-xl">
+                Add to Shopping List
+              </DialogTitle>
+              <DialogDescription>
+                Add missing ingredients from "{selectedRecipe.title}" to your
+                shopping list
+              </DialogDescription>
+            </CardHeader>
+            <CardContent className="min-h-0 space-y-4 overflow-y-auto">
+              {/* Missing Ingredients Preview */}
+              <div className="rounded-lg border border-orange-200 bg-orange-50 p-3">
+                <h4 className="mb-2 font-medium text-orange-900 text-sm">
+                  Missing Ingredients ({getMissingIngredients().length}
+                  ):
+                </h4>
+                <div className="space-y-1">
+                  {getMissingIngredients()
+                    .slice(0, 5)
+                    .map((ingredient) => (
+                      <div
+                        className="text-orange-800 text-xs"
+                        key={`${ingredient.ingredient_name}-${ingredient.quantity}-${ingredient.unit}`}
+                      >
+                        • {ingredient.ingredient_name} ({ingredient.quantity}{" "}
+                        {ingredient.unit})
                       </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Shopping List Selection */}
-                <div>
-                  <label
-                    className="mb-2 block font-medium text-gray-700 text-sm"
-                    htmlFor="add-to-shopping-list-select"
-                  >
-                    Select Shopping List:
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-hidden focus:ring-2 focus:ring-primary/20"
-                    id="add-to-shopping-list-select"
-                    onChange={(e) => setSelectedShoppingListId(e.target.value)}
-                    value={selectedShoppingListId}
-                  >
-                    <option value="">Choose a list...</option>
-                    {userShoppingLists.map((list) => (
-                      <option key={list.id} value={list.id}>
-                        {list.name}
-                      </option>
                     ))}
-                  </select>
+                  {getMissingIngredients().length > 5 && (
+                    <div className="text-orange-600 text-xs italic">
+                      ...and {getMissingIngredients().length - 5} more
+                    </div>
+                  )}
                 </div>
+              </div>
 
-                {/* Action Buttons */}
-                <div className="flex flex-col space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
-                  <Button
-                    className="flex items-center justify-center space-x-2"
-                    disabled={
-                      !(selectedShoppingListId && pantryLoaded) ||
-                      addingToShopping
-                    }
-                    onClick={addMissingToShoppingList}
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>
-                      {addingToShopping ? "Adding..." : "Add to List"}
-                    </span>
-                  </Button>
-                  <Button
-                    disabled={addingToShopping}
-                    onClick={() => {
-                      setShowAddToShoppingModal(false);
-                      setSelectedShoppingListId("");
-                    }}
-                    variant="outline"
-                  >
+              {/* Shopping List Selection */}
+              <div>
+                <label
+                  className="mb-2 block font-medium text-gray-700 text-sm"
+                  htmlFor="add-to-shopping-list-select"
+                >
+                  Select Shopping List:
+                </label>
+                <select
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-hidden focus:ring-2 focus:ring-primary/20"
+                  id="add-to-shopping-list-select"
+                  onChange={(e) => setSelectedShoppingListId(e.target.value)}
+                  value={selectedShoppingListId}
+                >
+                  <option value="">Choose a list...</option>
+                  {userShoppingLists.map((list) => (
+                    <option key={list.id} value={list.id}>
+                      {list.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
+                <Button
+                  className="flex items-center justify-center space-x-2"
+                  disabled={
+                    !(selectedShoppingListId && pantryLoaded) ||
+                    addingToShopping
+                  }
+                  onClick={addMissingToShoppingList}
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{addingToShopping ? "Adding..." : "Add to List"}</span>
+                </Button>
+                <DialogClose asChild>
+                  <Button disabled={addingToShopping} variant="outline">
                     Cancel
                   </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+                </DialogClose>
+              </div>
+            </CardContent>
+          </Dialog>
         )}
 
         {/* Create Leftover Modal */}
         {showCreateLeftoverModal && selectedRecipe && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <Card className="w-full max-w-md">
-              <CardHeader className="pb-3 sm:pb-6">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-lg sm:text-xl">
-                    Create Leftover
-                  </CardTitle>
-                  <Button
-                    onClick={() => {
-                      setShowCreateLeftoverModal(false);
-                    }}
-                    size="icon"
-                    variant="ghost"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-                <CardDescription>
-                  Create a leftover entry for "{selectedRecipe.title}"
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Recipe Preview */}
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  <div className="flex items-center space-x-3">
-                    <img
-                      alt={selectedRecipe.title}
-                      className="h-12 w-12 rounded-lg object-cover"
-                      height={48}
-                      src={
-                        selectedRecipe.image_url ||
-                        "https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg"
-                      }
-                      width={48}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate font-medium text-gray-900">
-                        {selectedRecipe.title}
-                      </h4>
-                      <p className="text-gray-600 text-sm">
-                        Serves {selectedRecipe.servings} •{" "}
-                        {selectedRecipe.difficulty}
-                      </p>
-                    </div>
+          <Dialog
+            busy={creatingLeftover}
+            className="max-w-md"
+            onClose={() => setShowCreateLeftoverModal(false)}
+          >
+            <CardHeader className="pr-14 pb-3 sm:pb-6">
+              <DialogTitle className="sm:text-xl">Create Leftover</DialogTitle>
+              <DialogDescription>
+                Create a leftover entry for "{selectedRecipe.title}"
+              </DialogDescription>
+            </CardHeader>
+            <CardContent className="min-h-0 space-y-4 overflow-y-auto">
+              {/* Recipe Preview */}
+              <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                <div className="flex items-center space-x-3">
+                  <img
+                    alt={selectedRecipe.title}
+                    className="h-12 w-12 rounded-lg object-cover"
+                    height={48}
+                    src={
+                      selectedRecipe.image_url ||
+                      "https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg"
+                    }
+                    width={48}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h4 className="truncate font-medium text-gray-900">
+                      {selectedRecipe.title}
+                    </h4>
+                    <p className="text-gray-600 text-sm">
+                      Serves {selectedRecipe.servings} •{" "}
+                      {selectedRecipe.difficulty}
+                    </p>
                   </div>
                 </div>
+              </div>
 
-                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-                  <h4 className="mb-2 font-medium text-blue-900 text-sm">
-                    Default Leftover Details:
-                  </h4>
-                  <div className="space-y-1 text-blue-800 text-sm">
-                    <div>• Name: {selectedRecipe.title} (Leftovers)</div>
-                    <div>• Quantity: 2 portions</div>
-                    <div>• Expires: 3 days from now</div>
-                    <div>• Linked to this recipe</div>
-                  </div>
-                  <p className="mt-2 text-blue-600 text-xs">
-                    You can edit these details after creation in the Leftovers
-                    page.
-                  </p>
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <h4 className="mb-2 font-medium text-blue-900 text-sm">
+                  Default Leftover Details:
+                </h4>
+                <div className="space-y-1 text-blue-800 text-sm">
+                  <div>• Name: {selectedRecipe.title} (Leftovers)</div>
+                  <div>• Quantity: 2 portions</div>
+                  <div>• Expires: 3 days from now</div>
+                  <div>• Linked to this recipe</div>
                 </div>
+                <p className="mt-2 text-blue-600 text-xs">
+                  You can edit these details after creation in the Leftovers
+                  page.
+                </p>
+              </div>
 
-                {/* Action Buttons */}
-                <div className="flex flex-col space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
-                  <Button
-                    className="flex items-center justify-center space-x-2"
-                    disabled={creatingLeftover}
-                    onClick={createLeftoverFromRecipe}
-                  >
-                    <Utensils className="h-4 w-4" />
-                    <span>
-                      {creatingLeftover ? "Creating..." : "Create Leftover"}
-                    </span>
-                  </Button>
-                  <Button
-                    disabled={creatingLeftover}
-                    onClick={() => {
-                      setShowCreateLeftoverModal(false);
-                    }}
-                    variant="outline"
-                  >
+              {/* Action Buttons */}
+              <div className="flex flex-col space-y-2 sm:flex-row sm:space-x-2 sm:space-y-0">
+                <Button
+                  className="flex items-center justify-center space-x-2"
+                  disabled={creatingLeftover}
+                  onClick={createLeftoverFromRecipe}
+                >
+                  <Utensils className="h-4 w-4" />
+                  <span>
+                    {creatingLeftover ? "Creating..." : "Create Leftover"}
+                  </span>
+                </Button>
+                <DialogClose asChild>
+                  <Button disabled={creatingLeftover} variant="outline">
                     Cancel
                   </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+                </DialogClose>
+              </div>
+            </CardContent>
+          </Dialog>
         )}
 
         {error && (

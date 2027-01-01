@@ -91,6 +91,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const pressEscape = () =>
+  fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+
 async function deleteFromPage(id: string) {
   fireEvent.click(await screen.findByText(`Recipe ${id}`));
   fireEvent.click(await screen.findByRole("button", { name: "Delete Recipe" }));
@@ -170,7 +173,7 @@ it("keeps the form as typed when a save fails, and saves on retry", async () => 
   fireEvent.submit(title);
   await screen.findByRole("button", { name: "Saving..." });
   fireEvent.submit(title);
-  fireEvent.keyDown(window, { key: "Escape" });
+  pressEscape();
   const button = screen.getByRole<HTMLButtonElement>("button", {
     name: "Saving...",
   });
@@ -287,4 +290,70 @@ it("offers no edit or delete for a shared recipe", async () => {
   await screen.findByText("No ingredients listed for this recipe.");
   expect(screen.queryByRole("button", { name: "Edit Recipe" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete Recipe" })).toBeNull();
+});
+
+it.each([
+  ["Add to Shopping List", /Add missing ingredients/],
+  ["Create Leftover", "Create Leftover"],
+])(
+  "Escape and a click outside close only %s, not the details",
+  async (title, opener) => {
+    vi.spyOn(recipeService, "getIngredients").mockResolvedValue(
+      withDetails("a", ["Egg"]).ingredients
+    );
+    vi.spyOn(shoppingListService, "getAllLists").mockResolvedValue([
+      { id: "l1", user_id: "user1", name: "Weekly" },
+    ] as never);
+    render(<Recipes />);
+    fireEvent.click(await screen.findByText("Recipe a"));
+    const openButton = await screen.findByRole("button", { name: opener });
+
+    openButton.focus();
+    fireEvent.click(openButton);
+    expect(screen.getByRole("dialog", { name: title })).toBeTruthy();
+    pressEscape();
+    expect(screen.getByRole("dialog", { name: "Recipe a" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(openButton));
+
+    fireEvent.click(openButton);
+    const overlay = screen.getByRole("dialog", { name: title })
+      .parentElement as HTMLElement;
+    fireEvent.pointerDown(overlay);
+    fireEvent.click(overlay);
+    expect(screen.getByRole("dialog", { name: "Recipe a" })).toBeTruthy();
+
+    pressEscape();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+);
+
+it("goes back to the edit button when the edit form is closed", async () => {
+  vi.spyOn(recipeService, "getWithDetails").mockResolvedValue(withDetails("a"));
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  const edit = await screen.findByRole("button", { name: "Edit Recipe" });
+  await screen.findByText("No ingredients listed for this recipe.");
+  edit.focus();
+  fireEvent.click(edit);
+  await screen.findByRole("dialog", { name: "Edit Recipe" });
+  expect(document.activeElement).toBe(screen.getByLabelText("Title"));
+  pressEscape();
+  expect(screen.getByRole("dialog", { name: "Recipe a" })).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(edit));
+});
+
+it("does not open the edit form after the details were closed", async () => {
+  let respond: (recipe: RecipeWithDetails) => void = vi.fn();
+  vi.spyOn(recipeService, "getWithDetails").mockReturnValue(
+    new Promise((resolve) => {
+      respond = resolve;
+    })
+  );
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  await screen.findByText("No ingredients listed for this recipe.");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Recipe" }));
+  pressEscape();
+  await act(async () => respond(withDetails("a")));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

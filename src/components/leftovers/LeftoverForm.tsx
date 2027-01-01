@@ -1,11 +1,12 @@
 import { ChefHat, X } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { recipeService } from "../../lib/database";
 import { calendarDateFromToday } from "../../lib/dates";
 import type { Leftover, Recipe } from "../../types";
 import { Button } from "../ui/button";
+import { Dialog, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 
 interface LeftoverFormProps {
@@ -48,6 +49,7 @@ export function LeftoverForm({
   });
   const unitSelectId = useId();
   const notesId = useId();
+  const clearRecipeRef = useRef<HTMLButtonElement>(null);
 
   const loadRecipes = useCallback(async () => {
     try {
@@ -61,21 +63,6 @@ export function LeftoverForm({
   useEffect(() => {
     loadRecipes();
   }, [loadRecipes]);
-
-  useEffect(() => {
-    if (!showRecipeSelector) {
-      return;
-    }
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowRecipeSelector(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [showRecipeSelector]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,8 +127,10 @@ export function LeftoverForm({
                 {selectedRecipe.title}
               </span>
               <button
+                aria-label="Remove source recipe"
                 className="rounded p-1 text-blue-600 hover:text-blue-800"
                 onClick={clearRecipe}
+                ref={clearRecipeRef}
                 type="button"
               >
                 <X className="h-4 w-4" />
@@ -162,53 +151,50 @@ export function LeftoverForm({
 
         {/* Recipe Selector Modal */}
         {showRecipeSelector && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="max-h-[70vh] w-full max-w-md overflow-hidden rounded-lg bg-white">
-              <div className="flex items-center justify-between border-b p-4">
-                <h3 className="font-semibold text-lg">Select Recipe</h3>
-                <button
-                  className="rounded p-1 text-gray-400 hover:text-gray-600"
-                  onClick={() => setShowRecipeSelector(false)}
-                  type="button"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-              <div className="max-h-[50vh] overflow-y-auto p-4">
-                <div className="space-y-2">
-                  {recipes.map((recipe) => (
-                    <button
-                      className="w-full rounded-lg border border-gray-200 p-3 text-left transition-colors hover:bg-gray-50"
-                      key={recipe.id}
-                      onClick={() => selectRecipe(recipe)}
-                      type="button"
-                    >
-                      <div className="flex items-center space-x-3">
-                        <img
-                          alt={recipe.title}
-                          className="h-12 w-12 rounded-lg object-cover"
-                          height={48}
-                          src={
-                            recipe.image_url ||
-                            "https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg"
-                          }
-                          width={48}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h4 className="truncate font-medium text-gray-900">
-                            {recipe.title}
-                          </h4>
-                          <p className="truncate text-gray-600 text-sm">
-                            {recipe.cuisine_type} • {recipe.difficulty}
-                          </p>
-                        </div>
+          <Dialog
+            aria-describedby={undefined}
+            className="max-h-[min(70vh,100%)] max-w-md"
+            onClose={() => setShowRecipeSelector(false)}
+            // Choosing a recipe replaces the button that opened this.
+            returnFocusRef={clearRecipeRef}
+          >
+            <DialogTitle className="border-b py-4 pr-14 pl-4">
+              Select Recipe
+            </DialogTitle>
+            <div className="min-h-0 overflow-y-auto p-4">
+              <div className="space-y-2">
+                {recipes.map((recipe) => (
+                  <button
+                    className="w-full rounded-lg border border-gray-200 p-3 text-left transition-colors hover:bg-gray-50"
+                    key={recipe.id}
+                    onClick={() => selectRecipe(recipe)}
+                    type="button"
+                  >
+                    <div className="flex items-center space-x-3">
+                      <img
+                        alt={recipe.title}
+                        className="h-12 w-12 rounded-lg object-cover"
+                        height={48}
+                        src={
+                          recipe.image_url ||
+                          "https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg"
+                        }
+                        width={48}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <h4 className="truncate font-medium text-gray-900">
+                          {recipe.title}
+                        </h4>
+                        <p className="truncate text-gray-600 text-sm">
+                          {recipe.cuisine_type} • {recipe.difficulty}
+                        </p>
                       </div>
-                    </button>
-                  ))}
-                </div>
+                    </div>
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
+          </Dialog>
         )}
 
         {/* Leftover Name */}

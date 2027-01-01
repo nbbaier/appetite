@@ -1,10 +1,11 @@
 import type { User } from "@supabase/supabase-js";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import * as AuthContext from "../../contexts/AuthContext";
 import { AuthProvider } from "../../contexts/AuthContext";
+import { recipeService } from "../../lib/database";
 import { LeftoverForm } from "./LeftoverForm";
 
 const mockUser: User = {
@@ -52,5 +53,30 @@ describe("LeftoverForm", () => {
     });
     fireEvent.submit(screen.getByRole("form"));
     expect(onSubmit).toHaveBeenCalled();
+  });
+
+  it("moves the focus to the chosen recipe, or back if none was chosen", async () => {
+    vi.spyOn(recipeService, "getAll").mockResolvedValue([
+      { id: "r1", title: "Pilaf" },
+    ] as never);
+    const onSubmit = vi.fn();
+    render(<LeftoverForm onCancel={vi.fn()} onSubmit={onSubmit} />, {
+      wrapper: Wrapper,
+    });
+    const opener = screen.getByRole("button", { name: "Select Recipe" });
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByRole("dialog", { name: "Select Recipe" });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    fireEvent.click(opener);
+    fireEvent.click(await screen.findByRole("button", { name: /Pilaf/ }));
+    const remove = screen.getByRole("button", { name: "Remove source recipe" });
+    await waitFor(() => expect(remove).toHaveFocus());
+    expect(screen.getByLabelText("Leftover Name")).toHaveValue(
+      "Pilaf (Leftovers)"
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

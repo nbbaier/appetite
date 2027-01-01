@@ -113,4 +113,10 @@
     font-family: "Nunito", sans-serif;
     @apply bg-background text-foreground;
   }
+
+  /* An open popup makes the page ignore the pointer, but not its toasts. Without
+     this a click on a toast would go through to the page behind it. */
+  [data-sonner-toast] {
+    pointer-events: auto;
+  }
 }
