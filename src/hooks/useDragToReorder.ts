@@ -50,11 +50,16 @@ function locate({
     (items.at(-1)?.bottom ?? bottom) - bottom
   );
   let to = from;
-  while (to > 0 && top + offset < items[to - 1].middle) {
-    to -= 1;
-  }
-  while (to < items.length - 1 && bottom + offset > items[to + 1].middle) {
-    to += 1;
+  // Only in the direction of the drag: a tall item also reaches past the middle
+  // of items on its other side.
+  if (offset < 0) {
+    while (to > 0 && top + offset < items[to - 1].middle) {
+      to -= 1;
+    }
+  } else {
+    while (to < items.length - 1 && bottom + offset > items[to + 1].middle) {
+      to += 1;
+    }
   }
   return { from, offset, pulled, to };
 }

@@ -114,14 +114,17 @@ it("keeps the focus on a step while it is moved", () => {
   );
 });
 
-// jsdom has no layout: every step is 100px high, with a gap of 10px.
-function layOutSteps() {
+// jsdom has no layout. The steps get these heights, with a gap of 10px.
+function layOutSteps(heights = [100, 100, 100]) {
   const steps = screen
     .getAllByLabelText(/^Step \d+$/)
     .map((step) => step.closest("li"));
+  let nextTop = 0;
   for (const [index, step] of steps.entries()) {
+    const rect = new DOMRect(0, nextTop, 300, heights[index]);
+    nextTop = rect.bottom + 10;
     if (step) {
-      step.getBoundingClientRect = () => new DOMRect(0, index * 110, 300, 100);
+      step.getBoundingClientRect = () => rect;
     }
   }
   const handles = document.querySelectorAll<HTMLElement>("[data-drag-handle]");
@@ -150,6 +153,15 @@ it("moves and saves a step that is dragged past others", async () => {
     { instruction: "Three" },
     { instruction: "One" },
   ]);
+});
+
+it("moves a tall step above a short one", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Tall", "Three");
+  const handle = layOutSteps([100, 400, 100])[1];
+  fireEvent.pointerDown(handle, { button: 0, clientY: 480, pointerId: 1 });
+  fireEvent.pointerUp(handle, { clientY: 400, pointerId: 1 });
+  expect(stepValues()).toEqual(["Tall", "One", "Three"]);
 });
 
 it("leaves the order alone after a short drag", () => {
