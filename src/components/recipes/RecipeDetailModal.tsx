@@ -2,6 +2,7 @@ import {
   BookOpen,
   ChefHat,
   Heart,
+  Pencil,
   ShoppingCart,
   Sparkles,
   Timer,
@@ -33,11 +34,16 @@ interface RecipeDetailModalProps {
   ingredients: RecipeIngredient[];
   instructions: RecipeInstruction[];
   isBookmarked: boolean;
+  /** The ingredients and steps could not be loaded. */
+  loadFailed?: boolean;
   loading: boolean;
   onBookmark: (id: string) => void;
   onClose: () => void;
   onDelete?: () => void;
+  onEdit?: () => void;
+  onRetry?: () => void;
   open: boolean;
+  openingEdit?: boolean;
   recipe: Recipe | null;
   selectedShoppingListId: string;
   setSelectedShoppingListId: (v: string) => void;
@@ -48,12 +54,52 @@ interface RecipeDetailModalProps {
   userShoppingLists: ShoppingList[];
 }
 
+function OwnerActions({
+  deleting,
+  loading,
+  onDelete,
+  onEdit,
+  openingEdit,
+}: Pick<RecipeDetailModalProps, "loading" | "onDelete" | "onEdit"> & {
+  deleting: boolean;
+  openingEdit: boolean;
+}) {
+  const isBusy = deleting || openingEdit;
+  return (
+    <div className="flex gap-2 border-t bg-gray-50 p-4 sm:justify-end">
+      {onEdit && (
+        <Button
+          className="flex-1 sm:flex-none"
+          disabled={isBusy || loading}
+          onClick={onEdit}
+          variant="outline"
+        >
+          <Pencil />
+          {openingEdit ? "Opening..." : "Edit Recipe"}
+        </Button>
+      )}
+      {onDelete && (
+        <Button
+          className="flex-1 sm:flex-none"
+          disabled={isBusy}
+          onClick={onDelete}
+          variant="destructive"
+        >
+          {deleting ? "Deleting..." : "Delete Recipe"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
   open,
   recipe,
   ingredients,
   instructions,
   loading,
+  loadFailed = false,
+  onRetry,
   onClose,
   isBookmarked,
   onBookmark,
@@ -65,6 +111,8 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
   currentUserId,
   deleting = false,
   onDelete,
+  onEdit,
+  openingEdit = false,
 }) => {
   React.useEffect(() => {
     if (!open) {
@@ -84,6 +132,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
     return null;
   }
   const missingIngredients = getMissingIngredients();
+  const showDetails = !(loading || loadFailed);
   return (
     <div className="fixed inset-0 z-modal flex items-center justify-center p-4 pb-[env(safe-area-inset-bottom)]">
       <Card className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
@@ -163,7 +212,7 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
         </CardHeader>
         <ScrollArea className="h-[calc(90vh-300px)]">
           <CardContent className="p-4 sm:p-6">
-            {loading ? (
+            {loading && (
               <div
                 aria-label="Loading recipe details"
                 className="flex items-center justify-center py-8"
@@ -171,7 +220,18 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
               >
                 <div className="size-8 animate-spin rounded-full border-primary border-b-2" />
               </div>
-            ) : (
+            )}
+            {loadFailed && !loading && (
+              <div className="py-8 text-center" role="alert">
+                <p className="mb-4 text-gray-700 text-sm sm:text-base">
+                  Could not load the ingredients and steps of this recipe.
+                </p>
+                <Button onClick={onRetry} variant="outline">
+                  Try again
+                </Button>
+              </div>
+            )}
+            {showDetails && (
               <div className="space-y-6">
                 {/* Quick Add to Shopping List Button */}
                 {missingIngredients.length > 0 &&
@@ -318,22 +378,16 @@ const RecipeDetailModalRaw: React.FC<RecipeDetailModalProps> = ({
             )}
           </CardContent>
         </ScrollArea>
-        {/* Delete button for user-defined recipes */}
-        {recipe &&
-          currentUserId &&
-          recipe.user_id === currentUserId &&
-          onDelete && (
-            <div className="flex justify-end border-t bg-red-50 p-4">
-              <Button
-                className="w-full sm:w-auto"
-                disabled={deleting}
-                onClick={onDelete}
-                variant="destructive"
-              >
-                {deleting ? "Deleting..." : "Delete Recipe"}
-              </Button>
-            </div>
-          )}
+        {/* Shared recipes have no owner, so nobody can change them */}
+        {currentUserId && recipe.user_id === currentUserId && (
+          <OwnerActions
+            deleting={deleting}
+            loading={loading}
+            onDelete={onDelete}
+            onEdit={onEdit}
+            openingEdit={openingEdit}
+          />
+        )}
       </Card>
     </div>
   );

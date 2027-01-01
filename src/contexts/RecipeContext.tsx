@@ -9,30 +9,47 @@ import {
   useState,
 } from "react";
 import { bookmarkService, recipeService } from "../lib/database";
-import type { Recipe, RecipeIngredient, RecipeInstruction } from "../types";
+import type { RecipeInput } from "../lib/validation";
+import type {
+  Recipe,
+  RecipeIngredient,
+  RecipeInstruction,
+  RecipeWithDetails,
+} from "../types";
 import { useAuth } from "./AuthContext";
+
+type DetailsStatus = "loading" | "ready" | "error";
 
 /** Every change rejects if it was not saved, and then leaves the lists as they were. */
 interface RecipeContextType {
-  addRecipe: (
-    recipe: Omit<Recipe, "id" | "created_at" | "updated_at">
-  ) => Promise<void>;
+  /** Saves the recipe with its ingredients and steps, and resolves to them. */
+  addRecipe: (input: RecipeInput) => Promise<RecipeWithDetails>;
   bookmarkedRecipes: string[];
   /**
    * Resolves to false if no row was deleted: the recipe was already gone or is
    * not the user's. The list is then reloaded.
    */
   deleteRecipe: (id: string) => Promise<boolean>;
+  /** State of the open recipe's ingredients and steps. Empty unless "ready". */
+  detailsStatus: DetailsStatus;
+  /** True while the list is loading. */
   loading: boolean;
+  /** Opens a recipe and loads its ingredients and steps. */
   loadRecipeDetails: (recipe: Recipe) => Promise<void>;
   loadRecipes: () => Promise<void>;
+  /**
+   * Opens a recipe that is not in the list once it has loaded. Resolves to false
+   * if it no longer exists, and rejects if it could not be loaded.
+   */
+  openRecipeById: (id: string) => Promise<boolean>;
   recipeIngredients: RecipeIngredient[];
   recipeInstructions: RecipeInstruction[];
   recipes: Recipe[];
   selectedRecipe: Recipe | null;
   setSelectedRecipe: React.Dispatch<React.SetStateAction<Recipe | null>>;
   toggleBookmark: (recipeId: string) => Promise<void>;
-  updateRecipe: (id: string, updates: Partial<Recipe>) => Promise<void>;
+  /** Replaces the whole recipe, also where its details are open. */
+  updateRecipe: (id: string, input: RecipeInput) => Promise<RecipeWithDetails>;
 }
 
 /** How a saved change affects a downloaded list. Must be safe to apply twice. */
@@ -73,6 +90,9 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
   const [recipeInstructions, setRecipeInstructions] = useState<
     RecipeInstruction[]
   >([]);
+  const [detailsStatus, setDetailsStatus] = useState<DetailsStatus>("ready");
+  // Goes up when a recipe is opened or saved. Older responses are then ignored.
+  const latestDetailsRef = useRef(0);
 
   // Loads are numbered so a slow, older response never replaces newer data.
   const latestLoadRef = useRef(0);
@@ -166,22 +186,55 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     [refreshRecipes]
   );
 
-  const loadRecipeDetails = useCallback(async (recipe: Recipe) => {
-    setSelectedRecipe(recipe);
-    setLoading(true);
-    try {
-      const [ingredients, instructions] = await Promise.all([
-        recipeService.getIngredients(recipe.id),
-        recipeService.getInstructions(recipe.id),
-      ]);
+  const showDetails = useCallback(
+    ({ recipe, ingredients, instructions }: RecipeWithDetails) => {
+      latestDetailsRef.current += 1;
+      setSelectedRecipe(recipe);
       setRecipeIngredients(ingredients);
       setRecipeInstructions(instructions);
-    } catch (error) {
-      console.error("Error loading recipe details:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      setDetailsStatus("ready");
+    },
+    []
+  );
+
+  const loadRecipeDetails = useCallback(
+    async (recipe: Recipe) => {
+      // Empties the lists: those of the previous recipe must not stay on screen.
+      showDetails({ recipe, ingredients: [], instructions: [] });
+      setDetailsStatus("loading");
+      const loadId = latestDetailsRef.current;
+      try {
+        const [ingredients, instructions] = await Promise.all([
+          recipeService.getIngredients(recipe.id),
+          recipeService.getInstructions(recipe.id),
+        ]);
+        if (loadId === latestDetailsRef.current) {
+          setRecipeIngredients(ingredients);
+          setRecipeInstructions(instructions);
+          setDetailsStatus("ready");
+        }
+      } catch (error) {
+        console.error("Error loading recipe details:", error);
+        if (loadId === latestDetailsRef.current) {
+          setDetailsStatus("error");
+        }
+      }
+    },
+    [showDetails]
+  );
+
+  const openRecipeById = useCallback(
+    async (id: string) => {
+      latestDetailsRef.current += 1;
+      const loadId = latestDetailsRef.current;
+      const details = await recipeService.getWithDetails(id);
+      if (details && loadId === latestDetailsRef.current) {
+        showDetails(details);
+      }
+      return details !== null;
+    },
+    [showDetails]
+  );
 
   const toggleBookmark = useCallback(
     async (recipeId: string) => {
@@ -205,22 +258,27 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const addRecipe = useCallback(
-    async (recipe: Omit<Recipe, "id" | "created_at" | "updated_at">) => {
-      const saved = await recipeService.create(recipe);
-      applySavedChange({ recipes: (list) => insertRecipe(list, saved) });
+    async (input: RecipeInput) => {
+      const saved = await recipeService.create(input);
+      applySavedChange({ recipes: (list) => insertRecipe(list, saved.recipe) });
+      return saved;
     },
     [applySavedChange]
   );
 
   const updateRecipe = useCallback(
-    async (id: string, updates: Partial<Recipe>) => {
-      const saved = await recipeService.update(id, updates);
+    async (id: string, input: RecipeInput) => {
+      const saved = await recipeService.update(id, input);
       applySavedChange({
         recipes: (list) =>
-          list.map((recipe) => (recipe.id === saved.id ? saved : recipe)),
+          list.map((recipe) => (recipe.id === id ? saved.recipe : recipe)),
       });
+      if (selectedRecipe?.id === id) {
+        showDetails(saved);
+      }
+      return saved;
     },
-    [applySavedChange]
+    [applySavedChange, selectedRecipe, showDetails]
   );
 
   const deleteRecipe = useCallback(
@@ -257,10 +315,12 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       loading,
       bookmarkedRecipes,
       selectedRecipe,
+      detailsStatus,
       recipeIngredients,
       recipeInstructions,
       loadRecipes,
       loadRecipeDetails,
+      openRecipeById,
       toggleBookmark,
       setSelectedRecipe,
       addRecipe,
@@ -272,10 +332,12 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       loading,
       bookmarkedRecipes,
       selectedRecipe,
+      detailsStatus,
       recipeIngredients,
       recipeInstructions,
       loadRecipes,
       loadRecipeDetails,
+      openRecipeById,
       toggleBookmark,
       addRecipe,
       updateRecipe,

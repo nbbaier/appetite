@@ -12,8 +12,8 @@ vi.mock("../lib/database", () => ({
     getAll: vi.fn().mockResolvedValue([]),
     getIngredients: vi.fn().mockResolvedValue([]),
     getInstructions: vi.fn().mockResolvedValue([]),
-    create: vi.fn().mockResolvedValue({ id: "id3", title: "R" }),
-    update: vi.fn().mockResolvedValue({ id: "id1", title: "T" }),
+    create: vi.fn().mockResolvedValue({ recipe: { id: "id3", title: "R" } }),
+    update: vi.fn().mockResolvedValue({ recipe: { id: "id1", title: "T" } }),
     delete: vi.fn().mockResolvedValue(true),
   },
   bookmarkService: {

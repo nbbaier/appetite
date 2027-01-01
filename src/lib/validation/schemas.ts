@@ -94,34 +94,11 @@ export const ingredientUpdateSchema = ingredientInsertSchema
 /**
  * Recipe Schema
  */
-const recipeFields = z.object({
-  id: uuidSchema,
-  user_id: uuidSchema,
-  title: z
-    .string()
-    .min(1, "Recipe title is required")
-    .max(255, "Recipe title too long")
-    .trim(),
-  description: z
-    .string()
-    .min(1, "Recipe description is required")
-    .max(5000, "Recipe description too long")
-    .trim(),
-  // The form submits "" for a recipe without an image; the column stores "" too.
-  image_url: z
-    .union([z.literal(""), z.string().url("Invalid image URL")])
-    .optional(),
-  prep_time: nonNegativeNumberSchema,
-  cook_time: nonNegativeNumberSchema,
-  servings: positiveNumberSchema.int("Servings must be a whole number"),
-  difficulty: z.enum(["Easy", "Medium", "Hard"]),
-  cuisine_type: z.string().max(100, "Cuisine type too long").optional(),
-  created_at: dateStringSchema,
-  updated_at: dateStringSchema,
-});
+const recipeDifficultySchema = z.enum(["Easy", "Medium", "Hard"]);
 
 // Database rows are looser than user input: columns can be null, empty or zero.
-export const recipeSchema = recipeFields.extend({
+export const recipeSchema = z.object({
+  id: uuidSchema,
   // Shared recipes have no owner.
   user_id: uuidSchema.nullable(),
   title: z.string(),
@@ -130,18 +107,10 @@ export const recipeSchema = recipeFields.extend({
   prep_time: defaultedColumn(z.number(), 0),
   cook_time: defaultedColumn(z.number(), 0),
   servings: defaultedColumn(z.number(), 1),
-  difficulty: defaultedColumn(recipeFields.shape.difficulty, "Easy"),
+  difficulty: defaultedColumn(recipeDifficultySchema, "Easy"),
   cuisine_type: nullableColumn(z.string()),
-});
-
-export const recipeInsertSchema = recipeFields.omit({
-  id: true,
-  created_at: true,
-  updated_at: true,
-});
-
-export const recipeUpdateSchema = recipeInsertSchema.partial().omit({
-  user_id: true,
+  created_at: dateStringSchema,
+  updated_at: dateStringSchema,
 });
 
 /**
@@ -165,6 +134,91 @@ export const recipeInstructionSchema = z.object({
   step_number: z.number(),
   instruction: z.string(),
 });
+
+/**
+ * What the recipe form saves. The database checks the same limits: see
+ * save_recipe in supabase/migrations.
+ */
+export const MAX_RECIPE_INGREDIENTS = 100;
+export const MAX_RECIPE_STEPS = 100;
+const MAX_RECIPE_MINUTES = 525_600; // One year
+const MAX_RECIPE_SERVINGS = 1000;
+const MAX_INGREDIENT_QUANTITY = 99_999.99;
+
+const recipeMinutesSchema = z
+  .number("Enter a number")
+  .int("Use whole minutes")
+  .min(0, "Must be 0 or more")
+  .max(MAX_RECIPE_MINUTES, "At most a year (525600)");
+
+// A quantity and a unit are required because shopping list items need both.
+const recipeIngredientInputSchema = z.object({
+  ingredient_name: z
+    .string()
+    .trim()
+    .min(1, "Enter an ingredient name")
+    .max(255, "Use at most 255 characters"),
+  quantity: z
+    .number("Enter a quantity")
+    .positive("Must be more than 0")
+    .max(MAX_INGREDIENT_QUANTITY, "At most 99999.99")
+    .multipleOf(0.01, "Use at most 2 decimals"),
+  unit: z
+    .string()
+    .trim()
+    .min(1, "Enter a unit")
+    .max(50, "Use at most 50 characters"),
+  notes: z.string().trim().max(500, "Use at most 500 characters"),
+});
+
+const recipeStepInputSchema = z.object({
+  instruction: z
+    .string()
+    .trim()
+    .min(1, "Describe this step or remove it")
+    .max(2000, "Use at most 2000 characters"),
+});
+
+export const recipeInputSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, "Enter a title")
+    .max(255, "Use at most 255 characters"),
+  description: z
+    .string()
+    .trim()
+    .min(1, "Enter a description")
+    .max(5000, "Use at most 5000 characters"),
+  // "" for a recipe without an image; the column stores "" too.
+  image_url: z
+    .string()
+    .trim()
+    .max(2048, "Use at most 2048 characters")
+    .pipe(
+      z.union([
+        z.literal(""),
+        z.url("Enter a full address, such as https://example.com/soup.jpg"),
+      ])
+    ),
+  prep_time: recipeMinutesSchema,
+  cook_time: recipeMinutesSchema,
+  servings: z
+    .number("Enter a number")
+    .int("Use a whole number")
+    .min(1, "Must be 1 or more")
+    .max(MAX_RECIPE_SERVINGS, "At most 1000"),
+  difficulty: recipeDifficultySchema,
+  cuisine_type: z.string().trim().max(100, "Use at most 100 characters"),
+  ingredients: z
+    .array(recipeIngredientInputSchema)
+    .max(MAX_RECIPE_INGREDIENTS, "Use at most 100 ingredients"),
+  instructions: z
+    .array(recipeStepInputSchema)
+    .max(MAX_RECIPE_STEPS, "Use at most 100 steps"),
+});
+
+export type RecipeInput = z.infer<typeof recipeInputSchema>;
 
 /**
  * Shopping List Schema
