@@ -44,6 +44,12 @@ export interface RecipeInstruction {
   step_number: number;
 }
 
+export interface RecipeWithDetails {
+  ingredients: RecipeIngredient[];
+  instructions: RecipeInstruction[];
+  recipe: Recipe;
+}
+
 export interface ShoppingListItem {
   category: string;
   created_at: string;

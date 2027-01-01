@@ -1,0 +1,157 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RecipeFormModal } from "./RecipeFormModal";
+
+const onSave = vi.fn();
+const onClose = vi.fn();
+const confirm = vi.fn();
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  onSave.mockResolvedValue(undefined);
+  vi.stubGlobal("confirm", confirm);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const press = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+const type = (label: string, value: string) =>
+  fireEvent.change(field(label), { target: { value } });
+const typeRequired = () => {
+  type("Title", "Soup");
+  type("Description", "Hot");
+};
+const stepValues = () =>
+  screen.getAllByLabelText<HTMLInputElement>(/^Step \d+$/).map((s) => s.value);
+
+function addSteps(...steps: string[]) {
+  for (const [index, step] of steps.entries()) {
+    press("Add step");
+    type(`Step ${index + 1}`, step);
+  }
+}
+
+it("saves ingredients and steps, numbers as numbers", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  typeRequired();
+  type("Cook (min)", "20");
+  press("Add ingredient");
+  type("Ingredient", " Leek ");
+  type("Quantity", "1.5");
+  type("Unit", "kg");
+  type("Notes (optional)", "washed");
+  addSteps("Chop", "Boil");
+  press("Add");
+
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.lastCall?.[0]).toEqual({
+    title: "Soup",
+    description: "Hot",
+    image_url: "",
+    prep_time: 0,
+    cook_time: 20,
+    servings: 1,
+    difficulty: "Easy",
+    cuisine_type: "",
+    ingredients: [
+      { ingredient_name: "Leek", quantity: 1.5, unit: "kg", notes: "washed" },
+    ],
+    instructions: [{ instruction: "Chop" }, { instruction: "Boil" }],
+  });
+});
+
+it("saves a recipe without ingredients or steps", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  typeRequired();
+  press("Add");
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.lastCall?.[0]).toMatchObject({
+    ingredients: [],
+    instructions: [],
+  });
+});
+
+it("shows what is wrong next to each field and does not save", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  press("Add ingredient");
+  type("Quantity", "");
+  press("Add step");
+  press("Add");
+
+  await screen.findByText("Enter a title");
+  const name = field("Ingredient");
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(name.getAttribute("aria-describedby") ?? "")
+      ?.textContent
+  ).toBe("Enter an ingredient name");
+  expect(screen.getByText("Enter a quantity")).toBeTruthy();
+  expect(screen.getByText("Describe this step or remove it")).toBeTruthy();
+  expect(document.activeElement).toBe(field("Title"));
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+it("keeps the focus on a step while it is moved", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two", "Three");
+  press("Move step 3 up");
+  expect(stepValues()).toEqual(["One", "Three", "Two"]);
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(
+    "Move step 2 up"
+  );
+  expect(screen.getByText("Step moved to position 2 of 3")).toBeTruthy();
+
+  press("Move step 2 up");
+  expect(stepValues()).toEqual(["Three", "One", "Two"]);
+  // It cannot go further up.
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(
+    "Move step 1 down"
+  );
+});
+
+it("adds an ingredient on Enter instead of saving", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  press("Add ingredient");
+  const isUnhandled = fireEvent.keyDown(field("Ingredient"), { key: "Enter" });
+  expect(isUnhandled).toBe(false);
+  const names = screen.getAllByLabelText("Ingredient");
+  expect(names).toHaveLength(2);
+  await waitFor(() => expect(document.activeElement).toBe(names[1]));
+});
+
+it("gives the focus a place to go after a row is removed", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  press("Remove step 1");
+  await waitFor(() => expect(document.activeElement).toBe(field("Step 1")));
+  expect(stepValues()).toEqual(["Two"]);
+  press("Remove step 1");
+  expect(document.activeElement?.textContent).toContain("Add step");
+});
+
+it("asks before it throws typed text away", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  type("Title", "Soup");
+  confirm.mockReturnValueOnce(false);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  confirm.mockReturnValueOnce(true);
+  press("Cancel");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("closes an untouched form without a question", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  await act(async () => fireEvent.keyDown(window, { key: "Escape" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+});

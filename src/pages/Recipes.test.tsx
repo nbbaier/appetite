@@ -16,7 +16,7 @@ import {
   setToCache,
   shoppingListService,
 } from "../lib/database";
-import type { Recipe } from "../types";
+import type { Recipe, RecipeWithDetails } from "../types";
 import { Recipes } from "./Recipes";
 
 const user = vi.hoisted(() => ({ id: "user1" }));
@@ -41,6 +41,26 @@ const recipe = (id: string): Recipe => ({
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   user_id: "user1",
+});
+const withDetails = (
+  id: string,
+  ingredientNames: string[] = [],
+  steps: string[] = []
+): RecipeWithDetails => ({
+  recipe: recipe(id),
+  ingredients: ingredientNames.map((name) => ({
+    id: name,
+    recipe_id: id,
+    ingredient_name: name,
+    quantity: 2,
+    unit: "pieces",
+  })),
+  instructions: steps.map((instruction, index) => ({
+    id: instruction,
+    recipe_id: id,
+    step_number: index + 1,
+    instruction,
+  })),
 });
 const match = (id: string): RecipeMatchResult => ({
   recipe_id: id,
@@ -81,7 +101,7 @@ it("adds a recipe without downloading the list or the matches again", async () =
   render(<Recipes />);
   await screen.findByText("1 recipes");
   setToCache(PICKER_CACHE_KEY, [recipe("a"), recipe("b")]);
-  vi.spyOn(recipeService, "create").mockResolvedValue(recipe("c"));
+  vi.spyOn(recipeService, "create").mockResolvedValue(withDetails("c"));
 
   fireEvent.click(screen.getByRole("button", { name: /Add Recipe/ }));
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "c" } });
@@ -148,12 +168,14 @@ it("keeps the form as typed when a save fails, and saves on retry", async () => 
     target: { value: "Tasty" },
   });
   fireEvent.submit(title);
+  await screen.findByRole("button", { name: "Saving..." });
   fireEvent.submit(title);
   fireEvent.keyDown(window, { key: "Escape" });
   const button = screen.getByRole<HTMLButtonElement>("button", {
     name: "Saving...",
   });
   expect(button.disabled).toBe(true);
+  await waitFor(() => expect(create).toHaveBeenCalled());
 
   await act(async () => fail(new TypeError("Failed to fetch")));
   expect(create).toHaveBeenCalledTimes(1);
@@ -164,7 +186,7 @@ it("keeps the form as typed when a save fails, and saves on retry", async () => 
   });
   expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Soup");
 
-  create.mockResolvedValueOnce(recipe("c"));
+  create.mockResolvedValueOnce(withDetails("c"));
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await screen.findByText("Recipe c");
   expect(screen.queryByLabelText("Title")).toBeNull();
@@ -199,4 +221,70 @@ it("reports a failed bookmark once", async () => {
   );
   await waitFor(() => expect(showError).toHaveBeenCalledOnce());
   expect(screen.getByRole("button", { name: "Add to bookmarks" })).toBeTruthy();
+});
+
+it("edits a recipe from what is stored now, and shows the result", async () => {
+  const getDetails = vi
+    .spyOn(recipeService, "getWithDetails")
+    .mockResolvedValue(withDetails("b", ["Egg", "Leek"], ["Chop", "Fry"]));
+  const update = vi.spyOn(recipeService, "update").mockResolvedValue({
+    ...withDetails("b", ["Leek"], ["Fry", "Chop"]),
+    recipe: { ...recipe("b"), title: "Fried leek" },
+  });
+  render(<Recipes />);
+  await screen.findByText("1 recipes");
+  setToCache(PICKER_CACHE_KEY, [recipe("a"), recipe("b")]);
+  fireEvent.click(screen.getByText("Recipe b"));
+  await screen.findByText("No ingredients listed for this recipe.");
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Recipe" }));
+  const title = await screen.findByLabelText<HTMLInputElement>("Title");
+  expect(getDetails).toHaveBeenCalledWith("b");
+  expect(title.value).toBe("Recipe b");
+  fireEvent.change(title, { target: { value: "Fried leek" } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove ingredient 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Move step 2 up" }));
+  getMatches.mockResolvedValue([match("a"), match("b")]);
+  fireEvent.click(screen.getByRole("button", { name: "Update" }));
+
+  // The open details show the saved lists, and the matches are loaded again.
+  await screen.findByText("Leek");
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(
+    screen.getAllByText(/^(?:Fry|Chop)$/).map((e) => e.textContent)
+  ).toEqual(["Fry", "Chop"]);
+  await screen.findByText("2 recipes");
+  expect(update.mock.lastCall?.[0]).toBe("b");
+  expect(update.mock.lastCall?.[1]).toMatchObject({
+    title: "Fried leek",
+    ingredients: [
+      { ingredient_name: "Leek", quantity: 2, unit: "pieces", notes: "" },
+    ],
+    instructions: [{ instruction: "Fry" }, { instruction: "Chop" }],
+  });
+  expect(getMatches).toHaveBeenCalledTimes(2);
+  expect(getAll).toHaveBeenCalledTimes(1);
+  expect(getFromCache(PICKER_CACHE_KEY)).toBeUndefined();
+});
+
+it.each([
+  ["cannot be loaded", () => Promise.reject(new Error("offline"))],
+  ["is gone", () => Promise.resolve(null)],
+])("does not open the edit form when the recipe %s", async (_case, respond) => {
+  vi.spyOn(recipeService, "getWithDetails").mockImplementation(respond);
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Recipe" }));
+  await waitFor(() => expect(showError).toHaveBeenCalledOnce());
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit Recipe" })).toBeTruthy();
+});
+
+it("offers no edit or delete for a shared recipe", async () => {
+  getAll.mockResolvedValue([{ ...recipe("a"), user_id: null }]);
+  render(<Recipes />);
+  fireEvent.click(await screen.findByText("Recipe a"));
+  await screen.findByText("No ingredients listed for this recipe.");
+  expect(screen.queryByRole("button", { name: "Edit Recipe" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete Recipe" })).toBeNull();
 });
