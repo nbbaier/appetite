@@ -430,7 +430,7 @@ export const recipeService = {
       ) {
         return null; // Not found
       }
-      logError(error, "recipeService.getById");
+      console.error("Error loading recipe:", error);
       throw new Error(handleApiError(error));
     }
   },

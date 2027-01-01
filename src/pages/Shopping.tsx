@@ -24,6 +24,7 @@ import {
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
+import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { usePantry } from "../contexts/PantryContext";
@@ -94,7 +95,8 @@ export function Shopping() {
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [addingFromRecipe, setAddingFromRecipe] = useState(false);
   const [editingItem, setEditingItem] = useState<ShoppingListItem | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [listsFailed, setListsFailed] = useState(false);
+  const [itemsFailed, setItemsFailed] = useState(false);
   const [deleteListDialogOpen, setDeleteListDialogOpen] = useState(false);
   const [listToDelete, setListToDelete] = useState<string | null>(null);
   const [visibleItemsCount, setVisibleItemsCount] = useState(ITEMS_PER_PAGE);
@@ -116,12 +118,16 @@ export function Shopping() {
     debounce((value: string) => setSearchTerm(value), 300)
   ).current;
 
+  const showSaveError = (message: string, error: unknown) => {
+    console.error(message, error);
+    notify(message, { type: "error", description: handleApiError(error) });
+  };
+
   const loadData = useCallback(async () => {
     if (!user) {
       return;
     }
     setLoading(true);
-    setError(null);
     try {
       // Caching for shopping lists
       let lists = getFromCache<ShoppingList[]>(`shoppingLists_${user.id}`);
@@ -130,15 +136,14 @@ export function Shopping() {
         setToCache(`shoppingLists_${user.id}`, lists);
       }
       setShoppingLists(lists);
+      setListsFailed(false);
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.loadData");
+      console.error("Error loading shopping lists:", error);
+      setListsFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [notify, user]);
+  }, [user]);
 
   const openRecipeModal = () => {
     setShowRecipeModal(true);
@@ -153,13 +158,16 @@ export function Shopping() {
     try {
       const items = await shoppingListService.getListItems(selectedList.id);
       setListItems(items);
+      setItemsFailed(false);
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.loadListItems");
+      console.error("Error loading shopping list items:", error);
+      setItemsFailed(true);
+      // Do not show another list's items under this one.
+      setListItems((items) =>
+        items.filter((item) => item.shopping_list_id === selectedList.id)
+      );
     }
-  }, [notify, selectedList]);
+  }, [selectedList]);
 
   useEffect(() => {
     if (user) {
@@ -193,6 +201,7 @@ export function Shopping() {
       const lists = await shoppingListService.getAllLists(user.id);
       setToCache(`shoppingLists_${user.id}`, lists);
       setShoppingLists(lists);
+      setListsFailed(false);
     } catch (error) {
       logError(error, "Shopping.refreshLists");
     }
@@ -255,7 +264,6 @@ export function Shopping() {
       return;
     }
     try {
-      setError(null);
       const newList = await shoppingListService.createList({
         user_id: user.id,
         name: listFormData.name,
@@ -266,10 +274,7 @@ export function Shopping() {
       setSelectedList(newList);
       resetListForm();
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.createList");
+      showSaveError("Could not create the list", error);
     }
   };
 
@@ -284,7 +289,6 @@ export function Shopping() {
     }
 
     try {
-      setError(null);
       await shoppingListService.deleteList(listToDelete);
       const updatedLists = shoppingLists.filter(
         (list) => list.id !== listToDelete
@@ -298,10 +302,7 @@ export function Shopping() {
         setSelectedList(updatedLists[0] || null);
       }
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.handleDeleteListConfirm");
+      showSaveError("Could not delete the list", error);
     } finally {
       setDeleteListDialogOpen(false);
       setListToDelete(null);
@@ -322,7 +323,6 @@ export function Shopping() {
     }
 
     try {
-      setError(null);
       const itemData = {
         shopping_list_id: selectedList.id,
         name: itemFormData.name,
@@ -342,30 +342,51 @@ export function Shopping() {
       await loadListItems();
       resetItemForm();
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.createItem");
+      showSaveError(
+        editingItem ? "Could not update the item" : "Could not add the item",
+        error
+      );
     }
   };
 
   const deleteItem = async (itemId: string) => {
     try {
-      setError(null);
       await shoppingListService.deleteItem(itemId);
       await loadListItems();
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.deleteItem");
+      showSaveError("Could not delete the item", error);
+    }
+  };
+
+  const addPurchaseToPantry = async (
+    userId: string,
+    item: ShoppingListItem
+  ) => {
+    try {
+      const saved = await shoppingListService.addToPantryFromShopping(
+        userId,
+        item.name,
+        item.quantity,
+        item.unit,
+        item.category
+      );
+      applySavedIngredient(saved);
+    } catch (error) {
+      // Take the mark off again, so that marking it once more adds it.
+      try {
+        await shoppingListService.togglePurchased(item.id, false);
+        showSaveError(`Could not add ${item.name} to your pantry`, error);
+      } catch {
+        showSaveError(
+          `${item.name} is marked as bought, but is not in your pantry`,
+          error
+        );
+      }
     }
   };
 
   const togglePurchased = async (itemId: string, isPurchased: boolean) => {
     try {
-      setError(null);
-
       const updatedItem = await shoppingListService.togglePurchased(
         itemId,
         !isPurchased
@@ -373,22 +394,12 @@ export function Shopping() {
 
       // If item was just marked as purchased, add it to pantry
       if (!isPurchased && user) {
-        const saved = await shoppingListService.addToPantryFromShopping(
-          user.id,
-          updatedItem.name,
-          updatedItem.quantity,
-          updatedItem.unit,
-          updatedItem.category
-        );
-        applySavedIngredient(saved);
+        await addPurchaseToPantry(user.id, updatedItem);
       }
 
       await loadListItems();
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.togglePurchased");
+      showSaveError("Could not update the item", error);
     }
   };
 
@@ -399,7 +410,6 @@ export function Shopping() {
 
     setAddingFromRecipe(true);
     try {
-      setError(null);
       await shoppingListService.createFromRecipe(
         selectedList.id,
         recipeId,
@@ -408,10 +418,7 @@ export function Shopping() {
       await loadListItems();
       setShowRecipeModal(false);
     } catch (error) {
-      const message = handleApiError(error);
-      setError(message);
-      notify(message, { type: "error" });
-      logError(error, "Shopping.addFromRecipe");
+      showSaveError("Could not add the recipe's ingredients", error);
     } finally {
       setAddingFromRecipe(false);
     }
@@ -516,6 +523,21 @@ export function Shopping() {
     );
   }
 
+  // Without this the page would say "No shopping lists yet".
+  if (listsFailed && shoppingLists.length === 0) {
+    return (
+      <div className="space-y-4 sm:space-y-6">
+        <h1 className="text-center font-bold text-secondary-900 text-xl sm:text-left sm:text-2xl">
+          Shopping Lists
+        </h1>
+        <LoadError
+          message="Couldn't load your shopping lists."
+          onRetry={loadData}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -598,8 +620,15 @@ export function Shopping() {
             visible={showAddForm}
           />
 
+          {itemsFailed && (
+            <LoadError
+              message="Couldn't load the items in this list."
+              onRetry={loadListItems}
+            />
+          )}
+
           {/* Shopping List Items */}
-          {filteredItems.length === 0 ? (
+          {filteredItems.length === 0 && !itemsFailed && (
             <EmptyState
               actions={
                 !searchTerm && selectedCategory === "All" ? (
@@ -634,7 +663,8 @@ export function Shopping() {
                   : "Add items to start building your shopping list"
               }
             />
-          ) : (
+          )}
+          {filteredItems.length > 0 && (
             <ShoppingListItems
               items={visibleItems}
               onDelete={deleteItem}
@@ -687,12 +717,6 @@ export function Shopping() {
           onClose={() => setShowRecipeModal(false)}
           onRetry={recipePicker.load}
         />
-      )}
-
-      {error && (
-        <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700 text-sm">
-          {error}
-        </div>
       )}
 
       {/* Delete List Confirmation Dialog */}
