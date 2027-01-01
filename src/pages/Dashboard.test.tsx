@@ -1,8 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { recipeService } from "../lib/database";
+import { ingredientService, recipeService } from "../lib/database";
 import type { Recipe } from "../types";
 import { Dashboard } from "./Dashboard";
 
@@ -98,6 +98,28 @@ describe("Dashboard", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText("5020")).toBeInTheDocument();
     expect(screen.getByText("–")).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it("says the load failed instead of showing zeros, and retries", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    getCanCookSummary.mockResolvedValue({ rows: [], total: 0 });
+    vi.mocked(ingredientService.count).mockRejectedValueOnce(
+      new Error("network down")
+    );
+    renderDashboard();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't load your pantry and recipes/i
+    );
+    expect(screen.queryByText(/well managed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Pantry Items")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("5020")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     consoleError.mockRestore();
   });
 });

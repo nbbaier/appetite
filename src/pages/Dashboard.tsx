@@ -56,6 +56,7 @@ export function Dashboard() {
   const [expiringLeftovers, setExpiringLeftovers] = useState<Leftover[]>([]);
   const [canCook, setCanCook] = useState<CanCookState>({ status: "loading" });
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
     if (!user) {
@@ -64,6 +65,7 @@ export function Dashboard() {
 
     try {
       setLoading(true);
+      setLoadFailed(false);
 
       const [
         totalIngredients,
@@ -100,6 +102,7 @@ export function Dashboard() {
       setExpiringLeftovers(leftoversExpiring.rows);
     } catch (error) {
       console.error("Error loading dashboard data:", error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -130,6 +133,33 @@ export function Dashboard() {
     return (
       <div className="flex items-center justify-center py-12">
         <div className="h-8 w-8 animate-spin rounded-full border-primary border-b-2" />
+      </div>
+    );
+  }
+
+  // Without this the page would show zeros and "nothing expiring" for a
+  // request that never answered.
+  if (loadFailed) {
+    return (
+      <div className="space-y-4 sm:space-y-6">
+        <h1 className="text-center font-bold text-secondary-900 text-xl sm:text-left sm:text-2xl">
+          Dashboard
+        </h1>
+        <div className="text-center sm:text-left" role="alert">
+          <p className="font-medium">Couldn't load your pantry and recipes.</p>
+          <p className="mb-4 text-muted-foreground text-sm">
+            Check your connection, then try again.
+          </p>
+          <Button
+            onClick={() => {
+              loadDashboardData();
+              loadCanCook();
+            }}
+            variant="outline"
+          >
+            Try again
+          </Button>
+        </div>
       </div>
     );
   }
