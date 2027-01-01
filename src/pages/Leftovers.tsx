@@ -29,11 +29,13 @@ import {
   CardTitle,
 } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { leftoverService } from "../lib/database";
 import { daysUntil } from "../lib/dates";
+import { handleApiError } from "../lib/errorUtils";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Leftover } from "../types";
 
@@ -52,7 +54,7 @@ export function Leftovers() {
   const [editingLeftover, setEditingLeftover] = useState<Leftover | null>(null);
   const [saving, setSaving] = useState(false);
   const { settings } = useSettings();
-  const [error, _setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [leftoverToDelete, setLeftoverToDelete] = useState<string | null>(null);
   const { notify } = useNotification();
@@ -66,8 +68,10 @@ export function Leftovers() {
       setLoading(true);
       const data = await leftoverService.getAll(user.id);
       setLeftovers(data);
+      setLoadFailed(false);
     } catch (error) {
       console.error("Error loading leftovers:", error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -104,6 +108,11 @@ export function Leftovers() {
     });
   }, [user, loading, leftovers, settings, notify]);
 
+  const showSaveError = (message: string, error: unknown) => {
+    console.error(message, error);
+    notify(message, { type: "error", description: handleApiError(error) });
+  };
+
   const handleSubmit = async (
     data: Omit<Leftover, "id" | "created_at" | "updated_at">
   ) => {
@@ -117,7 +126,12 @@ export function Leftovers() {
       await loadLeftovers();
       resetForm();
     } catch (error) {
-      console.error("Error saving leftover:", error);
+      showSaveError(
+        editingLeftover
+          ? "Could not update the leftover"
+          : "Could not add the leftover",
+        error
+      );
     } finally {
       setSaving(false);
     }
@@ -137,7 +151,7 @@ export function Leftovers() {
       await leftoverService.delete(leftoverToDelete);
       await loadLeftovers();
     } catch (error) {
-      console.error("Error deleting leftover:", error);
+      showSaveError("Could not delete the leftover", error);
     } finally {
       setDeleteDialogOpen(false);
       setLeftoverToDelete(null);
@@ -191,6 +205,21 @@ export function Leftovers() {
         role="status"
       >
         <div className="size-8 animate-spin rounded-full border-primary border-b-2" />
+      </div>
+    );
+  }
+
+  // Without this the page would say "No leftovers yet".
+  if (loadFailed && leftovers.length === 0) {
+    return (
+      <div className="space-y-4 sm:space-y-6">
+        <h1 className="text-center font-bold text-secondary-900 text-xl sm:text-left sm:text-2xl">
+          Leftovers
+        </h1>
+        <LoadError
+          message="Couldn't load your leftovers."
+          onRetry={loadLeftovers}
+        />
       </div>
     );
   }
@@ -309,8 +338,15 @@ export function Leftovers() {
         </Card>
       )}
 
+      {loadFailed && (
+        <LoadError
+          message="Couldn't load your leftovers."
+          onRetry={loadLeftovers}
+        />
+      )}
+
       {/* Leftovers Display */}
-      {filteredLeftovers.length === 0 ? (
+      {filteredLeftovers.length === 0 && (
         <Card>
           <CardContent className="py-8 text-center sm:py-12">
             <Package className="mx-auto mb-4 h-10 w-10 text-secondary-400 sm:h-12 sm:w-12" />
@@ -332,7 +368,8 @@ export function Leftovers() {
             )}
           </CardContent>
         </Card>
-      ) : (
+      )}
+      {filteredLeftovers.length > 0 && (
         <div className="space-y-6">
           {/* Expired Leftovers */}
           {expiredLeftovers.length > 0 && (
@@ -393,12 +430,6 @@ export function Leftovers() {
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {error && (
-        <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700 text-sm">
-          {error}
         </div>
       )}
 

@@ -46,7 +46,7 @@ import { usePantry } from "../contexts/PantryContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
 import { daysUntil, parseCalendarDate } from "../lib/dates";
-import { handleApiError, logError } from "../lib/errorUtils";
+import { handleApiError } from "../lib/errorUtils";
 import { checkExpiringItems } from "../lib/notificationService";
 import type { Ingredient } from "../types";
 
@@ -327,7 +327,7 @@ export function Pantry() {
     } catch (error) {
       setParsedIngredients([]);
       notify(handleApiError(error), { type: "error" });
-      logError(error, "parseNaturalLanguageText");
+      console.error("Error parsing ingredients:", error);
     } finally {
       setIsParsingText(false);
     }

@@ -23,6 +23,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "../components/ui/dialog";
+import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
 import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
@@ -98,20 +99,6 @@ function getEmptyState({
         ? "Try adjusting your search or the difficulty"
         : `Your best match is ${bestFittingMatch}%. Try a lower Min Match % or a higher Max Missing.`,
   };
-}
-
-function RecipesLoadError({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="text-center sm:text-left" role="alert">
-      <p className="font-medium">Couldn't load your recipes.</p>
-      <p className="mb-4 text-muted-foreground text-sm">
-        Check your connection, then try again.
-      </p>
-      <Button onClick={onRetry} variant="outline">
-        Try again
-      </Button>
-    </div>
-  );
 }
 
 function showSaveError(message: string, error: unknown) {
@@ -756,7 +743,12 @@ function RecipeContent() {
           </Card>
         )}
 
-        {showLoadError && <RecipesLoadError onRetry={loadRecipes} />}
+        {showLoadError && (
+          <LoadError
+            message="Couldn't load your recipes."
+            onRetry={loadRecipes}
+          />
+        )}
 
         {/* Recipes Grid */}
         {listedRecipes.length === 0 && !showLoadError && (

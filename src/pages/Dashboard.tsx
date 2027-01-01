@@ -21,6 +21,7 @@ import {
   CardHeader,
   CardTitle,
 } from "../components/ui/card";
+import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import {
   ingredientService,
@@ -145,21 +146,13 @@ export function Dashboard() {
         <h1 className="text-center font-bold text-secondary-900 text-xl sm:text-left sm:text-2xl">
           Dashboard
         </h1>
-        <div className="text-center sm:text-left" role="alert">
-          <p className="font-medium">Couldn't load your pantry and recipes.</p>
-          <p className="mb-4 text-muted-foreground text-sm">
-            Check your connection, then try again.
-          </p>
-          <Button
-            onClick={() => {
-              loadDashboardData();
-              loadCanCook();
-            }}
-            variant="outline"
-          >
-            Try again
-          </Button>
-        </div>
+        <LoadError
+          message="Couldn't load your pantry and recipes."
+          onRetry={() => {
+            loadDashboardData();
+            loadCanCook();
+          }}
+        />
       </div>
     );
   }

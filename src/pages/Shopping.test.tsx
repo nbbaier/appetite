@@ -140,6 +140,85 @@ it("passes a purchase on to the pantry context", async () => {
   );
 });
 
+const markMilkAsBought = async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  render(<Shopping />);
+  const card = (await screen.findByText("Milk")).closest('[class*="p-3"]');
+  fireEvent.click(card?.querySelector("button") as HTMLButtonElement);
+};
+
+it("shows a failed change once", async () => {
+  // What logError would use to show a second message.
+  vi.stubGlobal("notify", notify);
+  vi.spyOn(shoppingListService, "togglePurchased").mockRejectedValue(
+    new Error("offline")
+  );
+  await markMilkAsBought();
+  await waitFor(() => expect(notify).toHaveBeenCalled());
+  vi.unstubAllGlobals();
+  expect(notify).toHaveBeenCalledExactlyOnceWith("Could not update the item", {
+    type: "error",
+    description: "offline",
+  });
+  expect(screen.queryByText("offline")).toBeNull();
+});
+
+it("takes the bought mark off when the pantry was not updated", async () => {
+  const toggle = vi
+    .spyOn(shoppingListService, "togglePurchased")
+    .mockResolvedValue({ ...listItem, is_purchased: true } as never);
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockRejectedValue(
+    new Error("offline")
+  );
+  await markMilkAsBought();
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  expect(toggle.mock.calls).toEqual([
+    ["s1", true],
+    ["s1", false],
+  ]);
+  expect(notify.mock.calls[0][0]).toBe("Could not add Milk to your pantry");
+  expect(pantry.applySavedIngredient).not.toHaveBeenCalled();
+});
+
+it("says so when the bought mark could not be taken off", async () => {
+  vi.spyOn(shoppingListService, "togglePurchased")
+    .mockResolvedValueOnce({ ...listItem, is_purchased: true } as never)
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockRejectedValue(
+    new Error("offline")
+  );
+  await markMilkAsBought();
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  expect(notify.mock.calls[0][0]).toBe(
+    "Milk is marked as bought, but is not in your pantry"
+  );
+});
+
+it("offers a retry when the lists do not load", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  vi.spyOn(shoppingListService, "getAllLists")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue([list] as never);
+  render(<Shopping />);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("No shopping lists yet")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Milk")).toBeTruthy();
+});
+
+it("offers a retry when the items do not load", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  vi.spyOn(shoppingListService, "getListItems")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue([listItem] as never);
+  render(<Shopping />);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("No items in this list")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Milk")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("stays open while a recipe is added, and after that failed", async () => {
   vi.spyOn(console, "error").mockReturnValue(undefined);
   vi.spyOn(recipeService, "getAll").mockResolvedValue([
@@ -162,7 +241,10 @@ it("stays open while a recipe is added, and after that failed", async () => {
 
   await act(async () => fail(new Error("offline")));
   expect(add).toHaveBeenCalledOnce();
-  expect(notify).toHaveBeenCalledWith("offline", { type: "error" });
+  expect(notify).toHaveBeenCalledExactlyOnceWith(
+    "Could not add the recipe's ingredients",
+    { type: "error", description: "offline" }
+  );
   expect(screen.getByRole("dialog")).toBeTruthy();
   pressEscape();
   expect(screen.queryByRole("dialog")).toBeNull();
