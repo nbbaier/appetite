@@ -599,9 +599,11 @@ export function Pantry() {
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 transform text-secondary-400" />
           <Input
             className="pl-10 text-sm sm:text-base"
+            // Not `value`: the term follows the typing with a delay, and would
+            // overwrite the letters typed in the meantime.
+            defaultValue={searchTerm}
             onChange={(e) => debouncedSetSearchTerm(e.target.value)}
             placeholder="Search ingredients..."
-            value={searchTerm}
           />
         </div>
         <div className="flex items-center space-x-2">
