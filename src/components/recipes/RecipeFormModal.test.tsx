@@ -114,6 +114,71 @@ it("keeps the focus on a step while it is moved", () => {
   );
 });
 
+// jsdom has no layout: every step is 100px high, with a gap of 10px.
+function layOutSteps() {
+  const steps = screen
+    .getAllByLabelText(/^Step \d+$/)
+    .map((step) => step.closest("li"));
+  for (const [index, step] of steps.entries()) {
+    if (step) {
+      step.getBoundingClientRect = () => new DOMRect(0, index * 110, 300, 100);
+    }
+  }
+  const handles = document.querySelectorAll<HTMLElement>("[data-drag-handle]");
+  for (const handle of handles) {
+    handle.setPointerCapture = vi.fn();
+    handle.hasPointerCapture = () => false;
+  }
+  return handles;
+}
+
+it("moves and saves a step that is dragged past others", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  typeRequired();
+  addSteps("One", "Two", "Three");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { button: 0, clientY: 50, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientY: 280, pointerId: 1 });
+  expect(stepValues()).toEqual(["One", "Two", "Three"]);
+  fireEvent.pointerUp(handle, { clientY: 280, pointerId: 1 });
+  expect(stepValues()).toEqual(["Two", "Three", "One"]);
+  expect(screen.getByText("Step moved to position 3 of 3")).toBeTruthy();
+  press("Add");
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.lastCall?.[0].instructions).toEqual([
+    { instruction: "Two" },
+    { instruction: "Three" },
+    { instruction: "One" },
+  ]);
+});
+
+it("leaves the order alone after a short drag", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { button: 0, clientY: 50, pointerId: 1 });
+  fireEvent.pointerUp(handle, { clientY: 90, pointerId: 1 });
+  expect(stepValues()).toEqual(["One", "Two"]);
+});
+
+it("ends only the drag on Escape", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { button: 0, clientY: 50, pointerId: 1 });
+  pressEscape();
+  fireEvent.pointerUp(handle, { clientY: 200, pointerId: 1 });
+  expect(stepValues()).toEqual(["One", "Two"]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("offers no handle for a single step", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One");
+  expect(document.querySelector("[data-drag-handle]")).toBeNull();
+});
+
 it("adds an ingredient on Enter instead of saving", async () => {
   render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
   press("Add ingredient");

@@ -1,6 +1,8 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useFieldArray, useFormContext } from "react-hook-form";
+import { useDragToReorder } from "../../hooks/useDragToReorder";
+import { cn } from "../../lib/utils";
 import { MAX_RECIPE_STEPS, type RecipeInput } from "../../lib/validation";
 import { Button } from "../ui/button";
 import { RecipeFormField } from "./RecipeFormField";
@@ -22,14 +24,15 @@ export function RecipeStepFields() {
   const listRef = useRef<HTMLOListElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const [lastMove, setLastMove] = useState<{
-    direction: Direction;
+    /** Null after a drag, which leaves the focus where it was. */
+    direction: Direction | null;
     to: number;
   } | null>(null);
   const isFull = fields.length >= MAX_RECIPE_STEPS;
 
   // Follows the moved step, so that it can be moved again with the same key.
   useEffect(() => {
-    if (!lastMove) {
+    if (!lastMove?.direction) {
       return;
     }
     const buttons = listRef.current?.children[
@@ -47,6 +50,15 @@ export function RecipeStepFields() {
     move(index, to);
     setLastMove({ direction, to });
   };
+
+  const { draggedIndex, getHandleProps, getItemStyle } = useDragToReorder(
+    listRef,
+    fields,
+    (from, to) => {
+      move(from, to);
+      setLastMove({ direction: null, to });
+    }
+  );
 
   const addStep = () => {
     setLastMove(null);
@@ -70,13 +82,24 @@ export function RecipeStepFields() {
   };
 
   return (
-    <fieldset>
+    // Relative, so that the hidden status text below scrolls with the form.
+    <fieldset className="relative">
       <legend className="mb-2 font-semibold">Steps</legend>
       <ol className="space-y-3" ref={listRef}>
         {fields.map((field, index) => {
           const position = index + 1;
           return (
-            <li className="rounded-lg border p-3" key={field.id}>
+            <li
+              className={cn(
+                "rounded-lg border bg-card p-3",
+                draggedIndex === index && "relative z-10 shadow-lg",
+                draggedIndex !== null &&
+                  draggedIndex !== index &&
+                  "transition-transform motion-reduce:transition-none"
+              )}
+              key={field.id}
+              style={getItemStyle(index)}
+            >
               <RecipeFormField
                 error={errors.instructions?.[index]?.instruction?.message}
                 label={`Step ${position}`}
@@ -90,6 +113,20 @@ export function RecipeStepFields() {
                 )}
               </RecipeFormField>
               <div className="mt-1 flex justify-end gap-1 text-gray-600">
+                {fields.length > 1 && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mr-auto -ml-2 flex size-10 cursor-grab touch-none select-none items-center justify-center rounded-md hover:bg-accent [-webkit-touch-callout:none]",
+                      draggedIndex === index && "cursor-grabbing"
+                    )}
+                    data-drag-handle
+                    title="Drag to reorder"
+                    {...getHandleProps(index)}
+                  >
+                    <GripVertical className="size-5" />
+                  </span>
+                )}
                 <Button
                   aria-label={`Move step ${position} up`}
                   data-move="up"
