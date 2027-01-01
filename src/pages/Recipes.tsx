@@ -41,6 +41,7 @@ import type { RecipeInput } from "../lib/validation";
 import type { Recipe, RecipeWithDetails, ShoppingList } from "../types";
 
 const PAGE_SIZE = 12;
+const LOAD_AHEAD_MARGIN = "1500px";
 const MAX_FILTER_VALUE = 100;
 const DIFFICULTY_ORDER = { Easy: 1, Medium: 2, Hard: 3 };
 
@@ -186,9 +187,22 @@ function RecipeContent() {
   );
   const [error, _setError] = useState<string | null>(null);
 
+  // Another selection or order starts with the first page again, so that a list
+  // that was scrolled far does not draw hundreds of cards at once.
   const debouncedSetSearchTerm = useRef(
-    debounce((value: string) => setSearchTerm(value), 300)
+    debounce((value: string) => {
+      setSearchTerm(value);
+      setRecipesToShow(PAGE_SIZE);
+    }, 300)
   ).current;
+  const changeDifficulty = (value: string) => {
+    setSelectedDifficulty(value);
+    setRecipesToShow(PAGE_SIZE);
+  };
+  const changeSortKey = (value: string) => {
+    setSortKey(value);
+    setRecipesToShow(PAGE_SIZE);
+  };
 
   const loadData = useCallback(
     throttle(async () => {
@@ -515,32 +529,28 @@ function RecipeContent() {
     [listedRecipes, itemsToShow]
   );
 
-  useEffect(() => {
-    if (!showCanCookOnly && recipesToShow < sortedRecipes.length) {
-      // Progressive loading: load more recipes after idle or short delay.
-      // Not for matches: the best ones come first.
-      let handle: number;
-      let usedIdleCallback = false;
-      if (window.requestIdleCallback) {
-        handle = window.requestIdleCallback(() =>
-          setRecipesToShow(recipesToShow + PAGE_SIZE)
-        );
-        usedIdleCallback = true;
-      } else {
-        handle = window.setTimeout(
-          () => setRecipesToShow(recipesToShow + PAGE_SIZE),
-          500
-        );
+  // Lists more recipes shortly before the end of the list comes into view. A new
+  // observer after each page reports the end again if it is still near.
+  // Not for matches: the best ones come first.
+  const observeEnd = useCallback(
+    (end: HTMLDivElement | null) => {
+      if (showCanCookOnly || !end || !window.IntersectionObserver) {
+        return;
       }
-      return () => {
-        if (usedIdleCallback && window.cancelIdleCallback) {
-          window.cancelIdleCallback(handle);
-        } else {
-          clearTimeout(handle);
-        }
-      };
-    }
-  }, [showCanCookOnly, recipesToShow, sortedRecipes.length]);
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setRecipesToShow(recipesToShow + PAGE_SIZE);
+          }
+        },
+        // The margin only counts from the element that scrolls.
+        { root: end.closest("main"), rootMargin: LOAD_AHEAD_MARGIN }
+      );
+      observer.observe(end);
+      return () => observer.disconnect();
+    },
+    [showCanCookOnly, recipesToShow]
+  );
 
   // Add delete handler
   const handleDeleteRecipe = useCallback(async () => {
@@ -642,9 +652,9 @@ function RecipeContent() {
 
         {/* Search and Filter */}
         <RecipeFilters
-          onDifficultyChange={setSelectedDifficulty}
+          onDifficultyChange={changeDifficulty}
           onSearchChange={debouncedSetSearchTerm}
-          onSortKeyChange={setSortKey}
+          onSortKeyChange={changeSortKey}
           onToggleCanCook={() => setShowCanCookOnly((v) => !v)}
           searchTerm={searchTerm}
           selectedDifficulty={selectedDifficulty}
@@ -790,7 +800,7 @@ function RecipeContent() {
         )}
 
         {itemsToShow < listedRecipes.length && (
-          <div className="mt-6 flex justify-center">
+          <div className="mt-6 flex justify-center" ref={observeEnd}>
             <Button
               disabled={loading}
               onClick={throttle(

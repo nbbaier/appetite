@@ -1,5 +1,5 @@
 import { Clock, Heart, Info, Sparkles, Users } from "lucide-react";
-import { type MouseEvent, useRef } from "react";
+import { type MouseEvent, memo, useRef } from "react";
 import type { RecipeMatchResult } from "../../lib/database";
 import type { Recipe } from "../../types";
 import { Badge } from "../ui/badge";
@@ -17,7 +17,7 @@ interface RecipeCardProps {
   matchPercentage?: number;
   missingIngredients?: string[];
   onBookmark: (id: string) => void;
-  onClick?: () => void;
+  onClick?: (recipe: Recipe | RecipeMatchResult) => void;
   onDelete?: (recipe: Recipe) => void;
   onEdit?: (recipe: Recipe) => void;
   recipe: Recipe | RecipeMatchResult;
@@ -58,7 +58,7 @@ function isSelectingText(event: MouseEvent, pressedAt: number[]) {
   );
 }
 
-export const RecipeCard = ({
+const RecipeCardRaw = ({
   recipe,
   isBookmarked,
   onBookmark,
@@ -91,7 +91,7 @@ export const RecipeCard = ({
     }
     // Wherever the card was clicked, the focus returns to the button later.
     openButtonRef.current?.focus({ preventScroll: true });
-    onClick?.();
+    onClick?.(recipe);
   };
 
   return (
@@ -249,3 +249,6 @@ export const RecipeCard = ({
     </Card>
   );
 };
+
+// A long list must not draw every card again to add a few.
+export const RecipeCard = memo(RecipeCardRaw);

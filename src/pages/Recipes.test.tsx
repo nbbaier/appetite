@@ -378,3 +378,37 @@ it("keeps Add Recipe in the bar that stays in view", async () => {
   const bar = button.closest("[data-page-bar]");
   expect(bar?.className).toContain("sticky top-0");
 });
+
+it("lists more recipes when the end comes near, and fewer after a filter", async () => {
+  let reachEnd: () => void = vi.fn();
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      disconnect = vi.fn();
+      observe = observe;
+      constructor(report: (entries: { isIntersecting: boolean }[]) => void) {
+        reachEnd = () => report([{ isIntersecting: true }]);
+      }
+    }
+  );
+  getAll.mockResolvedValue(
+    Array.from({ length: 40 }, (_, index) => recipe(`${index}`))
+  );
+  render(<Recipes />);
+  await screen.findByText("Recipe 0");
+  const countCards = () =>
+    screen.getAllByRole("button", { name: /^Bookmark Recipe/ }).length;
+  for (const count of [12, 24, 36, 40]) {
+    expect(countCards()).toBe(count);
+    act(() => reachEnd());
+  }
+  // Observed again after each page, until everything is listed
+  expect(observe).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", { name: "Load More" })).toBeNull();
+
+  fireEvent.change(screen.getByDisplayValue("All Difficulties"), {
+    target: { value: "Easy" },
+  });
+  expect(countCards()).toBe(12);
+});
