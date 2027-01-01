@@ -4,7 +4,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  RouterProvider,
+} from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -100,8 +106,23 @@ async function deleteFromPage(id: string) {
   await waitFor(() => expect(screen.queryByText(`Recipe ${id}`)).toBeNull());
 }
 
+it("opens the recipe of a link from another page, once", async () => {
+  const entry = { pathname: "/recipes", state: { openRecipe: recipe("b") } };
+  const router = createMemoryRouter(
+    [{ path: "/recipes", element: <Recipes /> }],
+    { initialEntries: [entry] }
+  );
+  render(<RouterProvider router={router} />);
+  const details = await screen.findByRole("dialog");
+  expect(within(details).getByText("Recipe b")).toBeTruthy();
+  expect(recipeService.getIngredients).toHaveBeenCalledWith("b");
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+  pressEscape();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("adds a recipe without downloading the list or the matches again", async () => {
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("1 recipes");
   setToCache(PICKER_CACHE_KEY, [recipe("a"), recipe("b")]);
   vi.spyOn(recipeService, "create").mockResolvedValue(withDetails("c"));
@@ -121,7 +142,7 @@ it("adds a recipe without downloading the list or the matches again", async () =
 });
 
 it("keeps the matches when an unlisted recipe is deleted", async () => {
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("1 recipes");
   setToCache(PICKER_CACHE_KEY, [recipe("a"), recipe("b")]);
   await deleteFromPage("b");
@@ -131,7 +152,7 @@ it("keeps the matches when an unlisted recipe is deleted", async () => {
 });
 
 it("reloads only the matches when a listed recipe is deleted", async () => {
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("1 recipes");
   getMatches.mockResolvedValue([]);
   await deleteFromPage("a");
@@ -148,7 +169,7 @@ it("ignores matches that were requested before a delete", async () => {
     })
   );
   getMatches.mockResolvedValueOnce([match("b"), match("c")]);
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await deleteFromPage("a");
   await screen.findByText("2 recipes");
   await act(async () => respond([match("a")]));
@@ -163,7 +184,7 @@ it("keeps the form as typed when a save fails, and saves on retry", async () => 
     })
   );
   create.mockClear();
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByRole("button", { name: /Add Recipe/ }));
   const title = screen.getByLabelText<HTMLInputElement>("Title");
   fireEvent.change(title, { target: { value: "Soup" } });
@@ -201,7 +222,7 @@ it.each([
   ["removes no row", () => Promise.resolve(false)],
 ])("keeps the recipe open when a delete %s", async (_case, respond) => {
   vi.spyOn(recipeService, "delete").mockImplementationOnce(respond);
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   fireEvent.click(await screen.findByRole("button", { name: "Delete Recipe" }));
 
@@ -217,7 +238,7 @@ it("reports a failed bookmark once", async () => {
   vi.spyOn(bookmarkService, "addBookmark").mockRejectedValue(
     new Error("offline")
   );
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   fireEvent.click(
     await screen.findByRole("button", { name: "Add to bookmarks" })
@@ -234,7 +255,7 @@ it("edits a recipe from what is stored now, and shows the result", async () => {
     ...withDetails("b", ["Leek"], ["Fry", "Chop"]),
     recipe: { ...recipe("b"), title: "Fried leek" },
   });
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("1 recipes");
   setToCache(PICKER_CACHE_KEY, [recipe("a"), recipe("b")]);
   fireEvent.click(screen.getByText("Recipe b"));
@@ -275,7 +296,7 @@ it.each([
   ["is gone", () => Promise.resolve(null)],
 ])("does not open the edit form when the recipe %s", async (_case, respond) => {
   vi.spyOn(recipeService, "getWithDetails").mockImplementation(respond);
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   fireEvent.click(await screen.findByRole("button", { name: "Edit Recipe" }));
   await waitFor(() => expect(showError).toHaveBeenCalledOnce());
@@ -285,7 +306,7 @@ it.each([
 
 it("offers no edit or delete for a shared recipe", async () => {
   getAll.mockResolvedValue([{ ...recipe("a"), user_id: null }]);
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   await screen.findByText("No ingredients listed for this recipe.");
   expect(screen.queryByRole("button", { name: "Edit Recipe" })).toBeNull();
@@ -304,7 +325,7 @@ it.each([
     vi.spyOn(shoppingListService, "getAllLists").mockResolvedValue([
       { id: "l1", user_id: "user1", name: "Weekly" },
     ] as never);
-    render(<Recipes />);
+    render(<Recipes />, { wrapper: MemoryRouter });
     fireEvent.click(await screen.findByText("Recipe a"));
     const openButton = await screen.findByRole("button", { name: opener });
 
@@ -329,7 +350,7 @@ it.each([
 
 it("goes back to the edit button when the edit form is closed", async () => {
   vi.spyOn(recipeService, "getWithDetails").mockResolvedValue(withDetails("a"));
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   const edit = await screen.findByRole("button", { name: "Edit Recipe" });
   await screen.findByText("No ingredients listed for this recipe.");
@@ -349,7 +370,7 @@ it("does not open the edit form after the details were closed", async () => {
       respond = resolve;
     })
   );
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Recipe a"));
   await screen.findByText("No ingredients listed for this recipe.");
   fireEvent.click(screen.getByRole("button", { name: "Edit Recipe" }));
@@ -360,7 +381,7 @@ it("does not open the edit form after the details were closed", async () => {
 
 it("says that the recipes could not be loaded, and can retry", async () => {
   getAll.mockRejectedValue(new TypeError("Failed to fetch"));
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Couldn't load your recipes.");
   expect(screen.queryByText("No recipes found")).toBeNull();
@@ -373,7 +394,7 @@ it("says that the recipes could not be loaded, and can retry", async () => {
 });
 
 it("keeps Add Recipe in the bar that stays in view", async () => {
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   const button = await screen.findByRole("button", { name: /Add Recipe/ });
   const bar = button.closest("[data-page-bar]");
   expect(bar?.className).toContain("sticky top-0");
@@ -395,7 +416,7 @@ it("lists more recipes when the end comes near, and fewer after a filter", async
   getAll.mockResolvedValue(
     Array.from({ length: 40 }, (_, index) => recipe(`${index}`))
   );
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("Recipe 0");
   const countCards = () =>
     screen.getAllByRole("button", { name: /^Bookmark Recipe/ }).length;

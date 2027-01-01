@@ -29,7 +29,7 @@ import {
   recipeService,
 } from "../lib/database";
 import { daysUntil } from "../lib/dates";
-import type { Ingredient, Leftover, Recipe } from "../types";
+import type { Ingredient, Leftover, Recipe, RecipesPageState } from "../types";
 
 const PANTRY_EXPIRY_DAYS = 7;
 const LEFTOVER_EXPIRY_DAYS = 3;
@@ -425,12 +425,14 @@ export function Dashboard() {
             {canCook.status === "ready" && canCook.recipes.length > 0 && (
               <div className="space-y-3">
                 {canCook.recipes.map((recipe) => (
-                  <div
-                    className="flex items-center space-x-3 rounded-lg bg-secondary-50 p-3"
+                  <Link
+                    className="flex items-center space-x-3 rounded-lg bg-secondary-50 p-3 transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                     key={recipe.id}
+                    state={{ openRecipe: recipe } satisfies RecipesPageState}
+                    to="/recipes"
                   >
                     <img
-                      alt={recipe.title}
+                      alt=""
                       className="h-10 w-10 shrink-0 rounded-lg object-cover sm:h-12 sm:w-12"
                       height={48}
                       src={
@@ -448,7 +450,7 @@ export function Dashboard() {
                         {recipe.difficulty}
                       </p>
                     </div>
-                  </div>
+                  </Link>
                 ))}
                 <Link to="/recipes">
                   <Button className="w-full text-sm sm:text-base">

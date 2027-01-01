@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -93,7 +94,7 @@ beforeEach(() => {
 });
 
 async function openCanCook() {
-  const view = render(<Recipes />);
+  const view = render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText(/^\d+\+? recipes$/);
   fireEvent.click(screen.getByRole("button", { name: "Can Cook" }));
   return view;
@@ -188,7 +189,7 @@ it("ignores slow matches for an older pantry", async () => {
       answerFirst = resolve;
     })
   );
-  const { rerender } = render(<Recipes />);
+  const { rerender } = render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("Salad");
   screen.getByText("– recipes");
   stored = [match("Salad", 100)];
@@ -242,7 +243,7 @@ it("loads a matched recipe that is not in the list when it is opened", async () 
 
 it("counts and badges only recipes with nothing missing", async () => {
   stored = [match("Stew", 100), match("Salad", 75, ["Cucumber"])];
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("1 recipes");
   screen.getByText(/You can cook 1 recipe with/);
   // The badge is the same whether or not the list is filtered.
@@ -269,7 +270,7 @@ it("counts and badges only recipes with nothing missing", async () => {
 
 it("does not call a failed load an empty pantry, and can retry", async () => {
   rpc.mockResolvedValueOnce({ data: null, error: new Error("offline") });
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await waitFor(() => expect(showError).toHaveBeenCalledOnce());
   await screen.findByText("– recipes");
   fireEvent.click(screen.getByRole("button", { name: "Can Cook" }));
@@ -324,7 +325,7 @@ it("says which filter hides every match", async () => {
 });
 
 it("offers only the sort menu that has an effect", async () => {
-  render(<Recipes />);
+  render(<Recipes />, { wrapper: MemoryRouter });
   await screen.findByText("Salad");
   screen.getByDisplayValue("Most Recent");
   fireEvent.click(screen.getByRole("button", { name: "Can Cook" }));

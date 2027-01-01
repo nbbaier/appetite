@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { RecipeDetailModal } from "../components/recipes/RecipeDetailModal";
 import { RecipeFilters } from "../components/recipes/RecipeFilters";
@@ -39,7 +40,12 @@ import {
 } from "../lib/database";
 import { handleApiError } from "../lib/errorUtils";
 import type { RecipeInput } from "../lib/validation";
-import type { Recipe, RecipeWithDetails, ShoppingList } from "../types";
+import type {
+  Recipe,
+  RecipesPageState,
+  RecipeWithDetails,
+  ShoppingList,
+} from "../types";
 
 const PAGE_SIZE = 12;
 const LOAD_AHEAD_MARGIN = "1500px";
@@ -232,6 +238,18 @@ function RecipeContent() {
     },
     [matches, reloadMatches]
   );
+
+  // A link from another page opens its recipe once: the state is then removed, so
+  // that it does not open again on a reload.
+  const navigate = useNavigate();
+  const linkedRecipe = (useLocation().state as RecipesPageState | null)
+    ?.openRecipe;
+  useEffect(() => {
+    if (linkedRecipe) {
+      loadRecipeDetails(linkedRecipe);
+      navigate(".", { replace: true, state: null });
+    }
+  }, [linkedRecipe, loadRecipeDetails, navigate]);
 
   const openListedRecipe = useCallback(
     async (listed: Recipe | RecipeMatchResult) => {
