@@ -371,3 +371,10 @@ it("says that the recipes could not be loaded, and can retry", async () => {
   await screen.findByText("Recipe a");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("keeps Add Recipe in the bar that stays in view", async () => {
+  render(<Recipes />);
+  const button = await screen.findByRole("button", { name: /Add Recipe/ });
+  const bar = button.closest("[data-page-bar]");
+  expect(bar?.className).toContain("sticky top-0");
+});

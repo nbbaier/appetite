@@ -194,7 +194,8 @@ export const RecipeCard = ({
       <CardHeader className="pb-2">
         <CardTitle className="line-clamp-1 text-base sm:text-lg">
           <button
-            className="cursor-pointer select-text text-left focus-visible:outline-hidden"
+            // Shows the whole card when Tab gets here, not only the title
+            className="scroll-mt-60 scroll-mb-40 cursor-pointer select-text text-left focus-visible:outline-hidden"
             ref={openButtonRef}
             type="button"
           >

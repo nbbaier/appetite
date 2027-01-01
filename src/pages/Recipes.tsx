@@ -616,27 +616,27 @@ function RecipeContent() {
   return (
     <>
       <div className="space-y-4 sm:space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-center sm:text-left">
-            <h1 className="font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
-              Recipe Discovery
-            </h1>
-            <p className="text-gray-600 text-sm sm:text-base">
-              Find delicious recipes to cook
-            </p>
-          </div>
-          <div className="flex items-center justify-center space-x-2 sm:justify-start">
+        {/* Stays in view, as wide as the page. Notifications open below it. */}
+        <div
+          className="sticky top-0 z-sticky -mx-4 -mt-2 mb-0 flex h-14 items-center justify-between gap-3 bg-background px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+          data-page-bar
+        >
+          <h1 className="truncate font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
+            Recipe Discovery
+          </h1>
+          <Button onClick={() => setRecipeForm({})} variant="default">
+            <Plus className="mr-1 h-4 w-4" /> Add Recipe
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-gray-600 text-sm sm:text-base">
+            Find delicious recipes to cook
+          </p>
+          <div className="flex items-center space-x-2">
             <span className="text-gray-600 text-sm">Can cook:</span>
             <Badge className="bg-green-100 text-green-800" variant="secondary">
               {canCookCount} recipes
             </Badge>
-            <Button
-              className="ml-4"
-              onClick={() => setRecipeForm({})}
-              variant="default"
-            >
-              <Plus className="mr-1 h-4 w-4" /> Add Recipe
-            </Button>
           </div>
         </div>
 
