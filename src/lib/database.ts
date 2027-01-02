@@ -482,9 +482,12 @@ export const ingredientService = {
   /**
    * Takes what a purchase added out of the pantry again, or what is left of it.
    * Marks that in `purchase`, so that trying again after a failure does not
-   * take it out twice.
+   * take it out twice. `onAttempt` can store it before the pantry changes.
    */
-  async takeBackPurchase(purchase: PantryPurchase): Promise<TakeBackResult> {
+  async takeBackPurchase(
+    purchase: PantryPurchase,
+    onAttempt?: () => void
+  ): Promise<TakeBackResult> {
     const { added, ingredientId, isNewIngredient, unit, unitBefore } = purchase;
     const { data, error } = await supabase
       .from("ingredients")
@@ -526,6 +529,7 @@ export const ingredientService = {
     const removesRow = isNewIngredient && quantity === 0;
     if (!removesRow) {
       purchase.takeBackAttempt = { quantity, updatedAt: row.updated_at };
+      onAttempt?.();
     }
     const table = supabase.from("ingredients");
     const change = removesRow

@@ -392,4 +392,19 @@ describe("purchases whose answer was lost", () => {
       expect(pantry[0].quantity).toBe(bought - 1);
     }
   );
+
+  it("are taken back once when the page is closed meanwhile", async () => {
+    pantry = [stored({ quantity: 5 })];
+    outcomes = [];
+    const { purchase } = await buy("a", 2);
+    let saved = "";
+    outcomes = ["answer lost"];
+    const takingBack = takeBack(purchase, () => {
+      saved = JSON.stringify(purchase);
+    });
+    await expect(takingBack).rejects.toBeTruthy();
+    // All that is left after a reload
+    await takeBack(JSON.parse(saved));
+    expect(pantry[0].quantity).toBe(5);
+  });
 });

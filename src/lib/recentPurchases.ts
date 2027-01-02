@@ -3,8 +3,12 @@ import type { PantryPurchase } from "./database";
 const STORAGE_KEY = "recentPurchases";
 const RECENT_MS = 24 * 60 * 60 * 1000;
 
+// Long enough for the requests. After that, the page that claimed it is gone.
+const CLAIM_MS = 10_000;
+
 interface RecentPurchase {
   boughtAt: number;
+  claimedAt?: number;
   purchase: PantryPurchase;
 }
 
@@ -38,19 +42,34 @@ function writeAll(purchases: Record<string, RecentPurchase>) {
  */
 export const recentPurchases = {
   /**
-   * Removes the purchase while it is being taken back, so that another tab does
-   * not do that too. Save it again afterwards, until the item is unticked.
+   * For taking the purchase back. Another tab cannot claim it meanwhile. It stays
+   * stored, in case the page is closed before that is done.
    */
-  claim(itemId: string): RecentPurchase | undefined {
-    const { [itemId]: claimed, ...others } = readAll();
-    if (claimed) {
-      writeAll(others);
+  claim(itemId: string): PantryPurchase | undefined {
+    const all = readAll();
+    const recent = all[itemId];
+    if (!recent) {
+      return;
     }
-    return claimed;
+    if (Date.now() - (recent.claimedAt ?? 0) < CLAIM_MS) {
+      throw new Error("It is being changed already. Try again in a moment.");
+    }
+    writeAll({ ...all, [itemId]: { ...recent, claimedAt: Date.now() } });
+    return recent.purchase;
   },
 
-  save(itemId: string, purchase: PantryPurchase, boughtAt = Date.now()) {
-    writeAll({ ...readAll(), [itemId]: { boughtAt, purchase } });
+  /** Stores how far taking it back has come. */
+  update(itemId: string, purchase: PantryPurchase, isClaimed: boolean) {
+    const all = readAll();
+    const recent = all[itemId];
+    if (recent) {
+      const claimedAt = isClaimed ? recent.claimedAt : undefined;
+      writeAll({ ...all, [itemId]: { ...recent, claimedAt, purchase } });
+    }
+  },
+
+  add(itemId: string, purchase: PantryPurchase) {
+    writeAll({ ...readAll(), [itemId]: { boughtAt: Date.now(), purchase } });
   },
 
   remove(itemId: string) {

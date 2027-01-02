@@ -434,7 +434,7 @@ export function Shopping() {
         item.category,
         { attempts: pantryAttemptsRef.current, purchaseId: item.id }
       );
-      recentPurchases.save(item.id, added.purchase);
+      recentPurchases.add(item.id, added.purchase);
       applySavedIngredient(added.ingredient);
     } catch (error) {
       // Take the mark off again, so that marking it once more adds it.
@@ -453,16 +453,17 @@ export function Shopping() {
   };
 
   const takePurchaseBack = async (itemId: string) => {
-    const claimed = recentPurchases.claim(itemId);
-    if (!claimed) {
+    const purchase = recentPurchases.claim(itemId);
+    if (!purchase) {
       return;
     }
-    const { boughtAt, purchase } = claimed;
     try {
       if (purchase.isTakenBack) {
         return;
       }
-      const result = await ingredientService.takeBackPurchase(purchase);
+      const result = await ingredientService.takeBackPurchase(purchase, () =>
+        recentPurchases.update(itemId, purchase, true)
+      );
       if (result.kind === "updated") {
         applySavedIngredient(result.ingredient);
       } else if (result.kind === "deleted") {
@@ -476,7 +477,7 @@ export function Shopping() {
       }
     } finally {
       // Kept until the item is unticked too, in case that fails
-      recentPurchases.save(itemId, purchase, boughtAt);
+      recentPurchases.update(itemId, purchase, false);
     }
   };
 
