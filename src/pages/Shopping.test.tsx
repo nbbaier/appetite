@@ -102,6 +102,23 @@ it("loads recipes only when the modal opens and keeps the search text", async ()
   expect(getAll).toHaveBeenCalledOnce();
 });
 
+it("keeps Add Item in view and brings the form to the user", async () => {
+  render(<Shopping />);
+  await screen.findByText("Milk");
+  const button = screen.getAllByRole("button", { name: "Add Item" })[0];
+  expect(button.closest("[data-page-bar]")?.className).toContain(
+    "sticky top-0"
+  );
+  fireEvent.click(button);
+  const nameInput = screen.getByLabelText("Item Name");
+  expect(document.activeElement).toBe(nameInput);
+
+  // Again, when the form is open but scrolled out of view
+  nameInput.blur();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(nameInput);
+});
+
 it("shows a retry when recipes fail to load", async () => {
   vi.spyOn(console, "error").mockReturnValue(undefined);
   vi.spyOn(recipeService, "getAll")
@@ -248,21 +265,4 @@ it("stays open while a recipe is added, and after that failed", async () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
   pressEscape();
   expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-it("keeps Add Item in view and brings the form to the user", async () => {
-  render(<Shopping />);
-  await screen.findByText("Milk");
-  const button = screen.getAllByRole("button", { name: "Add Item" })[0];
-  expect(button.closest("[data-page-bar]")?.className).toContain(
-    "sticky top-0"
-  );
-  fireEvent.click(button);
-  const nameInput = screen.getByLabelText("Item Name");
-  expect(document.activeElement).toBe(nameInput);
-
-  // Again, when the form is open but scrolled out of view
-  nameInput.blur();
-  fireEvent.click(button);
-  expect(document.activeElement).toBe(nameInput);
 });
