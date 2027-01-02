@@ -135,3 +135,22 @@ it("shows each letter in the search box at once, and then filters", async () => 
   await waitFor(() => expect(screen.queryByText("Milk")).toBeNull());
   expect(box.value).toBe("ri");
 });
+
+it("saves emptied fields as empty, and the default threshold it shows", async () => {
+  pantry.ingredients = [
+    { ...milk, expiration_date: "2030-01-31", low_stock_threshold: 7 },
+  ] as never;
+  pantry.updateIngredient.mockResolvedValueOnce(undefined);
+  render(<Pantry />);
+  fireEvent.click(button("Edit Milk"));
+  fireEvent.change(field("Unit"), { target: { value: "ml" } });
+  fireEvent.change(field("Expiration Date"), { target: { value: "" } });
+  const threshold = field("Low Stock Threshold");
+  fireEvent.change(threshold, { target: { value: "" } });
+  expect(threshold.placeholder).toBe("Default: 100 ml");
+  fireEvent.submit(threshold.form as HTMLFormElement);
+  await waitFor(() => expect(pantry.updateIngredient).toHaveBeenCalledOnce());
+  const updates = pantry.updateIngredient.mock.calls[0][1];
+  expect(updates).toHaveProperty("expiration_date", undefined);
+  expect(updates.low_stock_threshold).toBe(100);
+});
