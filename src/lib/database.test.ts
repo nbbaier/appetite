@@ -236,6 +236,7 @@ describe("purchases whose answer was lost", () => {
         return Promise.resolve(Response.json(pantry));
       }
       const outcome = outcomes.shift();
+      const deleted = init?.method === "DELETE" ? pantry[0] : undefined;
       if (outcome !== "not saved") {
         writes += 1;
         pantry =
@@ -251,7 +252,7 @@ describe("purchases whose answer was lost", () => {
       }
       return outcome
         ? Promise.reject(new TypeError("Failed to fetch"))
-        : Promise.resolve(Response.json(pantry[0] ?? null));
+        : Promise.resolve(Response.json(deleted ?? pantry[0]));
     });
   });
 
@@ -357,6 +358,38 @@ describe("purchases whose answer was lost", () => {
       const { quantity } = pantry[0];
       expect((await takeBack(purchase)).kind).toBe("kept");
       expect(pantry[0].quantity).toBe(quantity);
+    }
+  );
+
+  it.each([
+    ["a new ingredient", [], 2],
+    ["one that is there", [stored({ quantity: 5 })], 7],
+  ])(
+    "are not taken back over a change made meanwhile: %s",
+    async (_name, before, bought) => {
+      pantry = before;
+      outcomes = [];
+      const { purchase } = await buy("a", 2);
+      // Another device saves a change after the amount was read
+      const answer = fetchMock.getMockImplementation();
+      fetchMock.mockImplementation((url, init) => {
+        if (init?.method === "GET") {
+          return Promise.resolve(Response.json(pantry));
+        }
+        const { searchParams } = new URL(String(url));
+        expect(searchParams.get("updated_at")).toBe(
+          `eq.${pantry[0].updated_at}`
+        );
+        return Promise.resolve(Response.json([]));
+      });
+      await expect(takeBack(purchase)).rejects.toThrow("try again");
+      expect(pantry[0].quantity).toBe(bought);
+
+      // Trying again starts from the amount that is there now
+      fetchMock.mockImplementation(answer as NonNullable<typeof answer>);
+      use({ quantity: bought + 1 });
+      await takeBack(purchase);
+      expect(pantry[0].quantity).toBe(bought - 1);
     }
   );
 });

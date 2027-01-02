@@ -523,19 +523,35 @@ export const ingredientService = {
     }
 
     const quantity = Math.max(0, toColumnPrecision(row.quantity - added));
-    if (isNewIngredient && quantity === 0) {
-      await this.delete(ingredientId);
-      purchase.isTakenBack = true;
-      return { kind: "deleted", ingredientId };
+    const removesRow = isNewIngredient && quantity === 0;
+    if (!removesRow) {
+      purchase.takeBackAttempt = { quantity, updatedAt: row.updated_at };
     }
+    const table = supabase.from("ingredients");
+    const change = removesRow
+      ? table.delete()
+      : table.update({ quantity, unit: isUnchanged ? unitBefore : unit });
+    // Only if nobody changed it since it was read, such as on another device
+    const { data: changed, error: changeError } = await change
+      .eq("id", ingredientId)
+      .eq("updated_at", row.updated_at)
+      .select()
+      .maybeSingle();
 
-    purchase.takeBackAttempt = { quantity, updatedAt: row.updated_at };
-    const ingredient = await this.update(ingredientId, {
-      quantity,
-      unit: isUnchanged ? unitBefore : unit,
-    });
+    if (changeError) {
+      throw changeError;
+    }
+    if (!changed) {
+      purchase.takeBackAttempt = undefined;
+      throw new Error("Your pantry has just changed. Please try again.");
+    }
     purchase.isTakenBack = true;
-    return { kind: "updated", ingredient };
+    return removesRow
+      ? { kind: "deleted", ingredientId }
+      : {
+          kind: "updated",
+          ingredient: validateOrThrow(ingredientSchema, changed),
+        };
   },
 
   async getLowStockItems(
