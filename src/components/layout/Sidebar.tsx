@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import React from "react";
 import { NavLink } from "react-router-dom";
+import { AI_ENABLED } from "../../lib/features";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 
@@ -20,7 +21,9 @@ const navigation = [
   { name: "Recipes", href: "/recipes", icon: BookOpen },
   { name: "Shopping List", href: "/shopping", icon: ShoppingCart },
   { name: "Leftovers", href: "/leftovers", icon: Utensils },
-  { name: "AI Assistant", href: "/assistant", icon: MessageCircle },
+  ...(AI_ENABLED
+    ? [{ name: "AI Assistant", href: "/assistant", icon: MessageCircle }]
+    : []),
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 
@@ -144,9 +147,7 @@ export function Sidebar({ onClose, open = false }: SidebarProps) {
       {/* Footer Branding */}
       <div className="border-border border-t bg-muted/30 p-4">
         <div className="text-center">
-          <p className="mb-1 text-muted-foreground text-xs">
-            Powered by AI • Made with ❤️
-          </p>
+          <p className="mb-1 text-muted-foreground text-xs">Made with ❤️</p>
           <div className="flex items-center justify-center space-x-1 text-muted-foreground text-xs">
             <span>Version 1.0</span>
             <span>•</span>

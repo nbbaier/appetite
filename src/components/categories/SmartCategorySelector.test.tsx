@@ -9,6 +9,8 @@ import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SmartCategorySelector } from "./SmartCategorySelector";
 
+vi.mock("../../lib/features", () => ({ AI_ENABLED: true }));
+
 const defaultProps = {
   ingredientName: "Tomato",
   currentCategory: "Vegetables",

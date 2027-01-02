@@ -8,6 +8,7 @@ import {
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
+import { AI_ENABLED } from "./lib/features";
 import LandingPage from "./pages/LandingPage";
 
 const loadAssistant = () =>
@@ -34,7 +35,7 @@ const Settings = lazy(loadSettings);
 const Shopping = lazy(loadShopping);
 
 const PAGE_LOADERS: Record<string, () => Promise<unknown>> = {
-  "/assistant": loadAssistant,
+  ...(AI_ENABLED && { "/assistant": loadAssistant }),
   "/leftovers": loadLeftovers,
   "/pantry": loadPantry,
   "/recipes": loadRecipes,
@@ -90,7 +91,7 @@ function AppRoutes() {
         element={signedIn ? <ProtectedLayout /> : <Signin preserveLocation />}
       >
         {signedIn && <Route element={<Dashboard />} index />}
-        <Route element={<Assistant />} path="/assistant" />
+        {AI_ENABLED && <Route element={<Assistant />} path="/assistant" />}
         <Route element={<Pantry />} path="/pantry" />
         <Route element={<Recipes />} path="/recipes" />
         <Route element={<Shopping />} path="/shopping" />
