@@ -1,9 +1,11 @@
-import { Check, Edit3, Trash2 } from "lucide-react";
+import { Check } from "lucide-react";
 import React from "react";
 import { List, type RowComponentProps } from "react-window";
+import { useLingeringToggles } from "../../hooks/useLingeringToggles";
+import { cn } from "../../lib/utils";
 import type { ShoppingListItem } from "../../types";
-import { Badge } from "../ui/badge";
 import { Card, CardContent } from "../ui/card";
+import { ShoppingListRow } from "./ShoppingListRow";
 
 interface ShoppingListItemsProps {
   items: ShoppingListItem[];
@@ -17,8 +19,11 @@ interface VirtualizedShoppingRowData {
   items: ShoppingListItem[];
   onDelete: (itemId: string) => void;
   onEdit: (item: ShoppingListItem) => void;
-  onTogglePurchased: (itemId: string, isPurchased: boolean) => void;
+  onToggle: (item: ShoppingListItem) => void;
+  toggled: ReadonlyMap<string, boolean>;
 }
+
+const TICK_VIBRATION_MS = 10;
 
 const SHOPPING_LIST_SKELETON_KEYS = [
   "shopping-list-skeleton-1",
@@ -38,7 +43,8 @@ const VirtualizedShoppingRow = ({
   items,
   onEdit,
   onDelete,
-  onTogglePurchased,
+  onToggle,
+  toggled,
 }: RowComponentProps<VirtualizedShoppingRowData>) => {
   const item = items[index];
 
@@ -48,49 +54,13 @@ const VirtualizedShoppingRow = ({
 
   return (
     <div style={style} {...ariaAttributes}>
-      <Card className="transition-shadow hover:shadow-md">
-        <CardContent className="p-3 sm:p-4">
-          <div className="flex items-center space-x-3">
-            <button
-              className="h-5 w-5 flex-shrink-0 rounded-full border-2 border-secondary-300 transition-colors hover:border-primary sm:h-6 sm:w-6"
-              onClick={() => onTogglePurchased(item.id, item.is_purchased)}
-              type="button"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                <div className="min-w-0 flex-1">
-                  <h4 className="truncate font-medium text-secondary-900 text-sm sm:text-base">
-                    {item.name}
-                  </h4>
-                  <p className="text-secondary-600 text-xs sm:text-sm">
-                    {item.quantity} {item.unit}
-                    {item.notes && ` • ${item.notes}`}
-                  </p>
-                </div>
-                <div className="flex flex-shrink-0 items-center space-x-2">
-                  <Badge className="text-xs" variant="outline">
-                    {item.category}
-                  </Badge>
-                  <button
-                    className="rounded p-1.5 text-secondary-400 hover:text-secondary-600"
-                    onClick={() => onEdit(item)}
-                    type="button"
-                  >
-                    <Edit3 className="h-3 w-3 sm:h-4 sm:w-4" />
-                  </button>
-                  <button
-                    className="rounded p-1.5 text-secondary-400 hover:text-red-600"
-                    onClick={() => onDelete(item.id)}
-                    type="button"
-                  >
-                    <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <ShoppingListRow
+        item={item}
+        justToggled={toggled.has(item.id)}
+        onDelete={onDelete}
+        onEdit={onEdit}
+        onToggle={onToggle}
+      />
     </div>
   );
 };
@@ -102,6 +72,8 @@ const ShoppingListItemsComponent: React.FC<ShoppingListItemsProps> = ({
   onTogglePurchased,
   loading = false,
 }) => {
+  const { isLeaving, linger, sections } = useLingeringToggles();
+
   if (loading) {
     // Render 8 skeleton cards
     return (
@@ -119,8 +91,17 @@ const ShoppingListItemsComponent: React.FC<ShoppingListItemsProps> = ({
     );
   }
 
-  const unpurchased = items.filter((item) => !item.is_purchased);
-  const purchased = items.filter((item) => item.is_purchased);
+  const isInPurchased = (item: ShoppingListItem) =>
+    sections.get(item.id) ?? item.is_purchased;
+
+  const toggle = (item: ShoppingListItem) => {
+    if (!item.is_purchased) {
+      // iPhones do not have this: see IOS_SWITCH
+      navigator.vibrate?.(TICK_VIBRATION_MS);
+    }
+    linger(item.id, isInPurchased(item));
+    onTogglePurchased(item.id, item.is_purchased);
+  };
 
   // Virtualize if list is long
   if (items.length > 30) {
@@ -129,63 +110,52 @@ const ShoppingListItemsComponent: React.FC<ShoppingListItemsProps> = ({
         rowComponent={VirtualizedShoppingRow}
         rowCount={items.length}
         rowHeight={120}
-        rowProps={{ items, onEdit, onDelete, onTogglePurchased }}
+        rowProps={{
+          items,
+          onEdit,
+          onDelete,
+          onToggle: toggle,
+          toggled: sections,
+        }}
         style={{ height: 600, width: "100%" }}
       />
     );
   }
 
+  const unpurchased = items.filter((item) => !isInPurchased(item));
+  const purchased = items.filter(isInPurchased);
+
+  const renderRow = (item: ShoppingListItem) => {
+    const inPurchased = isInPurchased(item);
+    // Not if it was ticked and unticked again
+    const leaves = isLeaving && inPurchased !== item.is_purchased;
+    return (
+      <div
+        className={cn(
+          "grid grid-rows-[1fr] pb-2 transition-[grid-template-rows,opacity,padding] duration-200 ease-in motion-reduce:transition-none sm:pb-3",
+          leaves && "grid-rows-[0fr] pb-0 opacity-0 sm:pb-0"
+        )}
+        key={item.id}
+      >
+        <div className={cn("min-h-0 min-w-0", leaves && "overflow-hidden")}>
+          <ShoppingListRow
+            inPurchased={inPurchased}
+            item={item}
+            justToggled={sections.has(item.id)}
+            onDelete={onDelete}
+            onEdit={onEdit}
+            onToggle={toggle}
+          />
+        </div>
+      </div>
+    );
+  };
+
   // Fallback to normal rendering for small lists
   return (
-    <div className="space-y-3">
+    <div>
       {/* Unpurchased Items */}
-      <div className="grid grid-cols-1 gap-2 sm:gap-3">
-        {unpurchased.map((item) => (
-          <Card className="transition-shadow hover:shadow-md" key={item.id}>
-            <CardContent className="p-3 sm:p-4">
-              <div className="flex items-center space-x-3">
-                <button
-                  className="h-5 w-5 flex-shrink-0 rounded-full border-2 border-secondary-300 transition-colors hover:border-primary sm:h-6 sm:w-6"
-                  onClick={() => onTogglePurchased(item.id, item.is_purchased)}
-                  type="button"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate font-medium text-secondary-900 text-sm sm:text-base">
-                        {item.name}
-                      </h4>
-                      <p className="text-secondary-600 text-xs sm:text-sm">
-                        {item.quantity} {item.unit}
-                        {item.notes && ` • ${item.notes}`}
-                      </p>
-                    </div>
-                    <div className="flex flex-shrink-0 items-center space-x-2">
-                      <Badge className="text-xs" variant="outline">
-                        {item.category}
-                      </Badge>
-                      <button
-                        className="rounded p-1.5 text-secondary-400 hover:text-secondary-600"
-                        onClick={() => onEdit(item)}
-                        type="button"
-                      >
-                        <Edit3 className="h-3 w-3 sm:h-4 sm:w-4" />
-                      </button>
-                      <button
-                        className="rounded p-1.5 text-secondary-400 hover:text-red-600"
-                        onClick={() => onDelete(item.id)}
-                        type="button"
-                      >
-                        <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <div>{unpurchased.map(renderRow)}</div>
 
       {/* Purchased Items */}
       {purchased.length > 0 && (
@@ -194,45 +164,7 @@ const ShoppingListItemsComponent: React.FC<ShoppingListItemsProps> = ({
             <Check className="mr-1 h-4 w-4" />
             Purchased ({purchased.length})
           </h3>
-          <div className="grid grid-cols-1 gap-2 sm:gap-3">
-            {purchased.map((item) => (
-              <Card className="opacity-60" key={item.id}>
-                <CardContent className="p-3 sm:p-4">
-                  <div className="flex items-center space-x-3">
-                    <button
-                      className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 border-green-500 bg-green-500 transition-colors hover:bg-green-600 sm:h-6 sm:w-6"
-                      onClick={() =>
-                        onTogglePurchased(item.id, item.is_purchased)
-                      }
-                      type="button"
-                    >
-                      <Check className="h-3 w-3 text-white sm:h-4 sm:w-4" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                        <div className="min-w-0 flex-1">
-                          <h4 className="truncate font-medium text-secondary-900 text-sm line-through sm:text-base">
-                            {item.name}
-                          </h4>
-                          <p className="text-secondary-500 text-xs sm:text-sm">
-                            {item.quantity} {item.unit}
-                            {item.notes && ` • ${item.notes}`}
-                          </p>
-                        </div>
-                        <button
-                          className="flex-shrink-0 rounded p-1.5 text-secondary-400 hover:text-red-600"
-                          onClick={() => onDelete(item.id)}
-                          type="button"
-                        >
-                          <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          <div>{purchased.map(renderRow)}</div>
         </div>
       )}
     </div>

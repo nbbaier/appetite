@@ -151,8 +151,7 @@ it("passes a purchase on to the pantry context", async () => {
     savedMilk as never
   );
   render(<Shopping />);
-  const card = (await screen.findByText("Milk")).closest('[class*="p-3"]');
-  fireEvent.click(card?.querySelector("button") as HTMLButtonElement);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Milk" }));
   await waitFor(() =>
     expect(pantry.applySavedIngredient).toHaveBeenCalledWith(savedMilk)
   );
@@ -161,8 +160,7 @@ it("passes a purchase on to the pantry context", async () => {
 const markMilkAsBought = async () => {
   vi.spyOn(console, "error").mockReturnValue(undefined);
   render(<Shopping />);
-  const card = (await screen.findByText("Milk")).closest('[class*="p-3"]');
-  fireEvent.click(card?.querySelector("button") as HTMLButtonElement);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Milk" }));
 };
 
 it("shows a failed change once", async () => {
@@ -196,6 +194,100 @@ it("takes the bought mark off when the pantry was not updated", async () => {
   ]);
   expect(notify.mock.calls[0][0]).toBe("Could not add Milk to your pantry");
   expect(pantry.applySavedIngredient).not.toHaveBeenCalled();
+});
+
+it("shows the tick at once, and takes it back if saving fails", async () => {
+  let fail: (error: Error) => void = vi.fn();
+  vi.spyOn(shoppingListService, "togglePurchased").mockReturnValue(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    })
+  );
+  await markMilkAsBought();
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Milk",
+  });
+  expect(checkbox.checked).toBe(true);
+  await act(async () => fail(new Error("offline")));
+  await waitFor(() => expect(checkbox.checked).toBe(false));
+  expect(notify).toHaveBeenCalledOnce();
+});
+
+it("keeps showing a list that was opened while a tick was saved", async () => {
+  const other = { ...list, id: "l2", name: "Party" };
+  const cake = { ...listItem, id: "s9", name: "Cake", shopping_list_id: "l2" };
+  vi.mocked(shoppingListService.getAllLists).mockResolvedValue([
+    list,
+    other,
+  ] as never);
+  vi.mocked(shoppingListService.getListItems).mockImplementation(
+    async (id) => (id === "l2" ? [cake] : [listItem]) as never
+  );
+  let save: (item: never) => void = vi.fn();
+  vi.spyOn(shoppingListService, "togglePurchased").mockReturnValue(
+    new Promise<never>((resolve) => {
+      save = resolve;
+    })
+  );
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockResolvedValue(
+    savedMilk as never
+  );
+  await markMilkAsBought();
+  fireEvent.click(screen.getByText("Party"));
+  await screen.findByText("Cake");
+  const loads = vi.mocked(shoppingListService.getListItems).mock.calls.length;
+  await act(async () => save({ ...listItem, is_purchased: true } as never));
+  await waitFor(() =>
+    expect(shoppingListService.getListItems).toHaveBeenCalledTimes(loads + 1)
+  );
+  expect(screen.getByText("Cake")).toBeTruthy();
+  expect(screen.queryByText("Milk")).toBeNull();
+});
+
+it("leaves the tick alone when an edit is saved", async () => {
+  const updateItem = vi
+    .spyOn(shoppingListService, "updateItem")
+    .mockResolvedValue(listItem as never);
+  render(<Shopping />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Milk" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update Item" }));
+  await waitFor(() => expect(updateItem).toHaveBeenCalledOnce());
+  expect(updateItem.mock.calls[0][1]).not.toHaveProperty("is_purchased");
+});
+
+it("saves quick ticks in order, and purchases one after another", async () => {
+  const eggs = { ...listItem, id: "s2", name: "Eggs" };
+  vi.mocked(shoppingListService.getListItems).mockResolvedValue([
+    listItem,
+    eggs,
+  ] as never);
+  const log: string[] = [];
+  vi.spyOn(shoppingListService, "togglePurchased").mockImplementation(
+    async (id, isPurchased) => {
+      await Promise.resolve();
+      log.push(`${id} ${isPurchased}`);
+      const item = id === "s1" ? listItem : eggs;
+      return { ...item, is_purchased: isPurchased } as never;
+    }
+  );
+  let running = 0;
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockImplementation(
+    async (_userId, name) => {
+      running += 1;
+      expect(running).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      log.push(`pantry ${name}`);
+      return savedMilk as never;
+    }
+  );
+  await markMilkAsBought();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Eggs" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Milk" }));
+  await waitFor(() => expect(log).toHaveLength(5));
+  expect(log.indexOf("s1 false")).toBeGreaterThan(log.indexOf("s1 true"));
+  expect(log).toContain("pantry Milk");
+  expect(log).toContain("pantry Eggs");
 });
 
 it("says so when the bought mark could not be taken off", async () => {

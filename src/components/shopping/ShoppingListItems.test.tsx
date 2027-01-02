@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShoppingListItem } from "../../types";
 import { ShoppingListItems } from "./ShoppingListItems";
 
@@ -52,7 +52,8 @@ describe("ShoppingListItems", () => {
         onTogglePurchased={vi.fn()}
       />
     );
-    expect(screen.getByText("Milk")).toHaveClass("line-through");
+    expect(screen.getByRole("checkbox", { name: "Milk" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Eggs" })).not.toBeChecked();
   });
 
   it("calls onTogglePurchased when item is clicked", () => {
@@ -65,9 +66,55 @@ describe("ShoppingListItems", () => {
         onTogglePurchased={onTogglePurchased}
       />
     );
-    // The first button in the row is the toggle button
-    const btn = screen.getAllByRole("button")[0];
-    fireEvent.click(btn);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Eggs" }));
     expect(onTogglePurchased).toHaveBeenCalledWith("1", false);
+  });
+});
+
+describe("a ticked item", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stays in its place until the user pauses, then joins the others", () => {
+    vi.useFakeTimers();
+    const props = { onDelete: vi.fn(), onEdit: vi.fn() };
+    let current: ShoppingListItem[] = ["Eggs", "Flour", "Rice"].map((name) => ({
+      ...items[0],
+      id: name,
+      name,
+    }));
+    const show = () => (
+      <ShoppingListItems
+        {...props}
+        items={current}
+        onTogglePurchased={(id, wasPurchased) => {
+          current = current.map((item) =>
+            item.id === id ? { ...item, is_purchased: !wasPurchased } : item
+          );
+        }}
+      />
+    );
+    const { rerender } = render(show());
+    const tick = (name: string) => {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+      rerender(show());
+    };
+    const getNames = () =>
+      screen.getAllByRole("checkbox").map((box) => box.ariaLabel);
+
+    tick("Eggs");
+    expect(screen.getByRole("checkbox", { name: "Eggs" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Edit Eggs" })).toBeDisabled();
+    act(() => vi.advanceTimersByTime(800));
+    tick("Flour");
+    act(() => vi.advanceTimersByTime(800));
+    expect(screen.queryByText(/Purchased/)).toBeNull();
+
+    act(() => vi.advanceTimersByTime(400));
+    act(() => vi.advanceTimersByTime(400));
+    expect(screen.getByText(/Purchased/).textContent).toContain("(2)");
+    expect(screen.getAllByRole("button", { name: /^Edit/ })).toHaveLength(1);
+    expect(getNames()).toEqual(["Rice", "Eggs", "Flour"]);
   });
 });

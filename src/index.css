@@ -31,6 +31,8 @@
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
+  --animate-check-pop: check-pop 0.35s ease-out;
+  --animate-check-ring: check-ring 0.5s ease-out forwards;
 
   --z-index-dropdown: 10;
   --z-index-sticky: 20;
@@ -55,6 +57,25 @@
   }
   to {
     height: 0;
+  }
+}
+
+@keyframes check-pop {
+  40% {
+    transform: scale(1.25);
+  }
+  70% {
+    transform: scale(0.94);
+  }
+}
+
+@keyframes check-ring {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0;
+    transform: scale(2);
   }
 }
 
