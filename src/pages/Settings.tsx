@@ -140,26 +140,23 @@ export function Settings() {
     loadProfile();
   }, [loadProfile]);
 
-  const [preferencesForm, setPreferencesForm] = useState<
-    Partial<UserPreferences>
-  >({});
-  useEffect(() => {
-    if (settings) {
-      setPreferencesForm({ ...settings });
-    }
-  }, [settings]);
+  // Only what the user changed. The form is never without the stored choices,
+  // not even for the one render after they arrive.
+  const [changes, setChanges] = useState<Partial<UserPreferences>>({});
+  const preferencesForm: Partial<UserPreferences> = { ...settings, ...changes };
 
   const handlePreferencesChange = (
     field: keyof UserPreferences,
     value: unknown
   ) => {
-    setPreferencesForm((prev) => ({ ...prev, [field]: value }));
+    setChanges((prev) => ({ ...prev, [field]: value }));
   };
 
   const savePreferences = async () => {
     try {
       setSaving(true);
       await updateSettings(preferencesForm);
+      setChanges({});
       toast.success("Preferences saved successfully!");
     } catch {
       toast.error("Failed to save preferences. Please try again.");
