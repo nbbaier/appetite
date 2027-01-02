@@ -9,7 +9,7 @@ import {
   Users,
   Utensils,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -25,6 +25,7 @@ import {
   CardTitle,
 } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Separator } from "../components/ui/separator";
 import { useAuth } from "../contexts/AuthContext";
 import { useSettings } from "../contexts/SettingsContext";
@@ -93,7 +94,8 @@ const profileSchema = z.object({
 
 export function Settings() {
   const { user } = useAuth();
-  const { settings, loading, updateSettings } = useSettings();
+  const { settings, loading, loadFailed, refreshSettings, updateSettings } =
+    useSettings();
   const [_profile, setProfile] = useState<UserProfile | null>(null);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
@@ -111,20 +113,32 @@ export function Settings() {
     defaultValues: profileForm,
   });
 
-  useEffect(() => {
-    if (user) {
-      userProfileService.getProfile(user.id).then((profileData) => {
-        if (profileData) {
-          setProfile(profileData);
-          setProfileForm({
-            full_name: profileData.full_name,
-            bio: profileData.bio,
-            avatar_color: profileData.avatar_color,
-          });
-        }
-      });
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
+
+  const loadProfile = useCallback(async () => {
+    if (!user) {
+      return;
+    }
+    setProfileLoadFailed(false);
+    try {
+      const profileData = await userProfileService.getProfile(user.id);
+      if (profileData) {
+        setProfile(profileData);
+        setProfileForm({
+          full_name: profileData.full_name,
+          bio: profileData.bio,
+          avatar_color: profileData.avatar_color,
+        });
+      }
+    } catch {
+      // Logged by the service
+      setProfileLoadFailed(true);
     }
   }, [user]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
 
   const [preferencesForm, setPreferencesForm] = useState<
     Partial<UserPreferences>
@@ -169,6 +183,8 @@ export function Settings() {
       </div>
     );
   }
+
+  const preferencesMissing = loadFailed && !settings;
 
   const tabs = [
     { id: "profile", label: "Profile", icon: User },
@@ -218,7 +234,13 @@ export function Settings() {
           </button>
         ))}
       </div>
-      {activeTab === "profile" && (
+      {activeTab === "profile" && profileLoadFailed && (
+        <LoadError
+          message="Couldn't load your profile."
+          onRetry={loadProfile}
+        />
+      )}
+      {activeTab === "profile" && !profileLoadFailed && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center space-x-2">
@@ -240,10 +262,15 @@ export function Settings() {
           </CardContent>
         </Card>
       )}
-      {(activeTab === "dietary" ||
-        activeTab === "cooking" ||
-        activeTab === "equipment" ||
-        activeTab === "alerts") && (
+      {/* No form: saving one that starts out blank would overwrite the choices
+          that could not be loaded. */}
+      {activeTab !== "profile" && preferencesMissing && (
+        <LoadError
+          message="Couldn't load your preferences."
+          onRetry={refreshSettings}
+        />
+      )}
+      {activeTab !== "profile" && !preferencesMissing && (
         <form
           className="space-y-6"
           onSubmit={(e) => {

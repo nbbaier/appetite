@@ -14,7 +14,7 @@ import type {
   UserProfile,
 } from "../types";
 import { calendarDateFromToday } from "./dates";
-import { handleApiError, logError } from "./errorUtils";
+import { handleApiError } from "./errorUtils";
 import { supabase } from "./supabase";
 import {
   chatMessageInsertSchema,
@@ -1053,7 +1053,8 @@ export const userProfileService = {
       ) {
         return null; // Not found
       }
-      logError(error, "userProfileService.getProfile");
+      // The Settings page says so itself, so no message from logError.
+      console.error("[Error][userProfileService.getProfile]", error);
       throw new Error(handleApiError(error));
     }
   },
@@ -1118,7 +1119,8 @@ export const userPreferencesService = {
       ) {
         return null; // Not found
       }
-      logError(error, "userPreferencesService.getPreferences");
+      // The Settings page says so itself, so no message from logError.
+      console.error("[Error][userPreferencesService.getPreferences]", error);
       throw new Error(handleApiError(error));
     }
   },

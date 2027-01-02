@@ -11,6 +11,8 @@ import type { UserPreferences } from "../types";
 import { useAuth } from "./AuthContext";
 
 interface SettingsContextType {
+  /** The settings could not be loaded, so null does not mean there are none. */
+  loadFailed: boolean;
   loading: boolean;
   refreshSettings: () => Promise<void>;
   settings: UserPreferences | null;
@@ -27,6 +29,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({
   const { user } = useAuth();
   const [settings, setSettings] = useState<UserPreferences | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const fetchSettings = useCallback(async () => {
     if (!user) {
@@ -36,6 +39,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const prefs = await userPreferencesService.getPreferences(user.id);
       setSettings(prefs);
+      setLoadFailed(false);
+    } catch {
+      // Logged by the service. Other pages carry on with the default thresholds.
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -72,7 +79,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({
 
   return (
     <SettingsContext.Provider
-      value={{ settings, loading, updateSettings, refreshSettings }}
+      value={{
+        settings,
+        loading,
+        loadFailed,
+        updateSettings,
+        refreshSettings,
+      }}
     >
       {children}
     </SettingsContext.Provider>
