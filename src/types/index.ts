@@ -28,6 +28,11 @@ export interface Recipe {
   user_id: string | null;
 }
 
+/** Router state for a link to the Recipes page that opens a recipe. */
+export interface RecipesPageState {
+  openRecipe?: Recipe;
+}
+
 export interface RecipeIngredient {
   id: string;
   ingredient_name: string;

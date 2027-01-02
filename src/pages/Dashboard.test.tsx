@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ingredientService, recipeService } from "../lib/database";
 import type { Recipe } from "../types";
@@ -46,6 +46,10 @@ const toast: Recipe = {
   updated_at: "2026-12-30T00:00:00+00:00",
 };
 
+const LocationState = () => (
+  <output>{JSON.stringify(useLocation().state)}</output>
+);
+
 function renderDashboard() {
   render(
     <MemoryRouter>
@@ -67,6 +71,22 @@ describe("Dashboard", () => {
     for (const total of ["5000", "5020", "300", "374", "4321"]) {
       expect(screen.getByText(total)).toBeInTheDocument();
     }
+  });
+
+  it("links each recipe it lists to its details", async () => {
+    getCanCookSummary.mockResolvedValue({ rows: [toast], total: 1 });
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route element={<Dashboard />} path="/" />
+          <Route element={<LocationState />} path="/recipes" />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole("link", { name: /Toast/ }));
+    expect(JSON.parse(screen.getByRole("status").textContent ?? "")).toEqual({
+      openRecipe: toast,
+    });
   });
 
   it("shows the rest of the page while can-cook is still loading", async () => {
