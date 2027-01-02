@@ -467,7 +467,7 @@ export function Shopping() {
         notify("Check the amount in your pantry", {
           type: "warning",
           description:
-            "Its unit has changed since you ticked this item, so nothing was taken out.",
+            "This ingredient has changed since you ticked the item, so the app cannot tell how much to take out.",
         });
       }
     } finally {

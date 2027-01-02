@@ -344,4 +344,19 @@ describe("purchases whose answer was lost", () => {
       expect(pantry[0].quantity).toBe(5);
     }
   );
+
+  it.each(["answer lost", "not saved"] as const)(
+    "are not taken back twice after another change: %s",
+    async (outcome) => {
+      pantry = [stored({ quantity: 5 })];
+      outcomes = [];
+      const { purchase } = await buy("a", 2);
+      outcomes = [outcome];
+      await expect(takeBack(purchase)).rejects.toBeTruthy();
+      await buy("b", 1);
+      const { quantity } = pantry[0];
+      expect((await takeBack(purchase)).kind).toBe("kept");
+      expect(pantry[0].quantity).toBe(quantity);
+    }
+  );
 });

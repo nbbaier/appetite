@@ -100,7 +100,7 @@ export interface PantryPurchase {
 export type TakeBackResult =
   | { kind: "updated"; ingredient: Ingredient }
   | { kind: "deleted"; ingredientId: string }
-  /** The amounts are in different units now, so nothing was changed. */
+  /** It is not certain what to take out, so nothing was changed. */
   | { kind: "kept" };
 
 const toPurchase = (
@@ -502,14 +502,19 @@ export const ingredientService = {
 
     const row = validateOrThrow(ingredientSchema, data);
     const { takeBackAttempt } = purchase;
+    const hasChangedSinceAttempt =
+      takeBackAttempt !== undefined &&
+      row.updated_at !== takeBackAttempt.updatedAt;
     if (
       purchase.isTakenBack ||
-      (takeBackAttempt &&
-        row.quantity === takeBackAttempt.quantity &&
-        row.updated_at !== takeBackAttempt.updatedAt)
+      (hasChangedSinceAttempt && row.quantity === takeBackAttempt.quantity)
     ) {
       purchase.isTakenBack = true;
       return { kind: "updated", ingredient: row };
+    }
+    if (hasChangedSinceAttempt) {
+      // By something else, before or after the attempt or instead of it
+      return { kind: "kept" };
     }
     const isUnchanged = row.updated_at === purchase.updatedAt;
     const mixesUnits = unitBefore !== "" && unitBefore !== unit;
