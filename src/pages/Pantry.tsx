@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { ExpirationMonitor } from "../components/alerts/ExpirationMonitor";
 import { SmartCategorySelector } from "../components/categories/SmartCategorySelector";
+import { PageBar } from "../components/layout/PageBar";
 import { AutocompleteInput } from "../components/ui/AutocompleteInput";
 import {
   AlertDialog,
@@ -46,6 +47,7 @@ import { usePantry } from "../contexts/PantryContext";
 import { useSettings } from "../contexts/SettingsContext";
 import { useDraftIds } from "../hooks/useDraftIds";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
+import { useRevealForm } from "../hooks/useRevealForm";
 import { daysUntil, parseCalendarDate } from "../lib/dates";
 import { handleApiError } from "../lib/errorUtils";
 import { AI_ENABLED } from "../lib/features";
@@ -148,6 +150,7 @@ export function Pantry() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [showAddForm, setShowAddForm] = useState(false);
+  const { formRef, revealForm } = useRevealForm();
   const [editingIngredient, setEditingIngredient] = useState<Ingredient | null>(
     null
   );
@@ -401,9 +404,20 @@ export function Pantry() {
       setValue("notes", ingredient.notes || "");
       setValue("low_stock_threshold", ingredient.low_stock_threshold);
       setShowNaturalLanguageInput(false);
+      revealForm();
     },
-    [setValue]
+    [setValue, revealForm]
   );
+
+  const openAddForm = () => {
+    if (editingIngredient) {
+      reset();
+      setEditingIngredient(null);
+    }
+    setShowAddForm(true);
+    setShowNaturalLanguageInput(false);
+    revealForm();
+  };
 
   const isExpiringSoon = (expirationDate: string | undefined) => {
     if (!expirationDate) {
@@ -540,32 +554,21 @@ export function Pantry() {
 
   return (
     <div className="space-y-4 sm:space-y-6">
+      <PageBar title="My Pantry">
+        <Button onClick={openAddForm}>
+          <Plus className="mr-1 size-4" /> Add Ingredient
+        </Button>
+      </PageBar>
       {error && (
         <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700 text-sm">
           {error}
         </div>
       )}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-center sm:text-left">
-          <h1 className="text-balance font-bold text-secondary-900 text-xl sm:text-2xl">
-            My Pantry
-          </h1>
-          <p className="text-pretty text-secondary-600 text-sm sm:text-base">
-            Track your ingredients and expiration dates
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button
-            className="flex items-center justify-center space-x-2 text-sm sm:text-base"
-            onClick={() => {
-              setShowAddForm(true);
-              setShowNaturalLanguageInput(false);
-            }}
-            variant={showAddForm ? "default" : "outline"}
-          >
-            <Plus className="size-4" />
-            <span>Add Ingredient</span>
-          </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-pretty text-secondary-600 text-sm sm:text-base">
+          Track your ingredients and expiration dates
+        </p>
+        <div className="flex flex-wrap gap-2">
           {AI_ENABLED && (
             <Button
               className="flex items-center justify-center space-x-2 text-sm sm:text-base"
@@ -657,7 +660,7 @@ export function Pantry() {
 
       {/* Add/Edit Form */}
       {showAddForm && (
-        <Card>
+        <Card ref={formRef}>
           <CardHeader className="pb-3 sm:pb-6">
             <CardTitle className="text-lg sm:text-xl">
               {editingIngredient ? "Edit Ingredient" : "Add New Ingredient"}
@@ -1037,10 +1040,7 @@ export function Pantry() {
                 : "Start building your pantry by adding your first ingredient"}
             </p>
             {!searchTerm && selectedCategory === "All" && (
-              <Button
-                className="text-sm sm:text-base"
-                onClick={() => setShowAddForm(true)}
-              >
+              <Button className="text-sm sm:text-base" onClick={openAddForm}>
                 Add Your First Ingredient
               </Button>
             )}

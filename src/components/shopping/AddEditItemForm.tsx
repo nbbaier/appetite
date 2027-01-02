@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
 
 interface AddEditItemFormProps {
+  cardRef?: React.Ref<HTMLDivElement>;
   categories: string[];
   editingItem: ShoppingListItem | null;
   formData: {
@@ -29,6 +30,7 @@ interface AddEditItemFormProps {
 }
 
 export const AddEditItemForm: React.FC<AddEditItemFormProps> = ({
+  cardRef,
   visible,
   onSubmit,
   onCancel,
@@ -44,7 +46,7 @@ export const AddEditItemForm: React.FC<AddEditItemFormProps> = ({
     return null;
   }
   return (
-    <Card>
+    <Card ref={cardRef}>
       <CardHeader className="pb-3 sm:pb-6">
         <CardTitle className="text-lg sm:text-xl">
           {editingItem ? "Edit Item" : "Add New Item"}

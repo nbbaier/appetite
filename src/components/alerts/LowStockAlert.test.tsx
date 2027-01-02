@@ -58,6 +58,16 @@ describe("LowStockAlert", () => {
     expect(screen.getByText(/and 1 more/i)).toBeInTheDocument();
   });
 
+  it("counts the items that are not in the short list", () => {
+    const ingredients = ["Eggs", "Milk", "Bread", "Butter", "Rice"].map(
+      (name) => makeIngredient({ name, quantity: 0 })
+    );
+    render(<LowStockAlert ingredients={ingredients} total={12} />);
+    expect(screen.getByText("12 items")).toBeInTheDocument();
+    expect(screen.getByText(/and 9 more/i)).toBeInTheDocument();
+    expect(screen.queryByText(/out of stock/i)).toBeNull();
+  });
+
   it("shows correct badge for out and low stock", () => {
     const ingredients = [
       makeIngredient({ name: "Eggs", quantity: 0 }),
