@@ -37,11 +37,13 @@ import { useTableChanges } from "../hooks/useTableChanges";
 import {
   clearCache,
   getFromCache,
+  ingredientService,
   type PantryAttempt,
   setToCache,
   shoppingListService,
 } from "../lib/database";
 import { handleApiError, logError } from "../lib/errorUtils";
+import { recentPurchases } from "../lib/recentPurchases";
 import type { ShoppingList, ShoppingListItem } from "../types";
 
 const CATEGORIES = [
@@ -108,7 +110,11 @@ export function Shopping() {
   const loadIdRef = useRef(0);
   // For after a wait, in which the user may have opened another list
   const loadListItemsRef = useRef<() => Promise<void>>(async () => undefined);
-  const { ingredients: userIngredients, applySavedIngredient } = usePantry();
+  const {
+    ingredients: userIngredients,
+    applyDeletedIngredient,
+    applySavedIngredient,
+  } = usePantry();
   const recipePicker = useRecipePicker();
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -420,7 +426,7 @@ export function Shopping() {
     item: ShoppingListItem
   ) => {
     try {
-      const saved = await shoppingListService.addToPantryFromShopping(
+      const added = await shoppingListService.addToPantryFromShopping(
         userId,
         item.name,
         item.quantity,
@@ -428,7 +434,8 @@ export function Shopping() {
         item.category,
         { attempts: pantryAttemptsRef.current, purchaseId: item.id }
       );
-      applySavedIngredient(saved);
+      recentPurchases.add(item.id, added.purchase);
+      applySavedIngredient(added.ingredient);
     } catch (error) {
       // Take the mark off again, so that marking it once more adds it.
       try {
@@ -445,20 +452,57 @@ export function Shopping() {
     }
   };
 
+  const takePurchaseBack = async (itemId: string) => {
+    const purchase = recentPurchases.claim(itemId);
+    if (!purchase) {
+      return;
+    }
+    try {
+      if (purchase.isTakenBack) {
+        return;
+      }
+      const result = await ingredientService.takeBackPurchase(purchase, () =>
+        recentPurchases.update(itemId, purchase, true)
+      );
+      if (result.kind === "updated") {
+        applySavedIngredient(result.ingredient);
+      } else if (result.kind === "deleted") {
+        applyDeletedIngredient(result.ingredientId);
+      } else {
+        notify("Check the amount in your pantry", {
+          type: "warning",
+          description:
+            "This ingredient has changed since you ticked the item, so the app cannot tell how much to take out.",
+        });
+      }
+    } finally {
+      // Kept until the item is unticked too, in case that fails
+      recentPurchases.update(itemId, purchase, false);
+    }
+  };
+
+  // One after another: two purchases can change the same ingredient, and each
+  // has to start from the amount that the one before it left.
+  const queueForPantry = (change: () => Promise<void>) => {
+    const changing = pantryQueueRef.current.then(change);
+    pantryQueueRef.current = changing.catch(() => undefined);
+    return changing;
+  };
+
   const saveTick = async (itemId: string, isPurchased: boolean) => {
+    // First, so that the item stays ticked if this fails
+    if (!isPurchased) {
+      await queueForPantry(() => takePurchaseBack(itemId));
+    }
     const saved = await shoppingListService.togglePurchased(
       itemId,
       isPurchased
     );
     showSavedItem(saved);
-    if (isPurchased && user) {
-      // One after another: two purchases can add to the same ingredient, and
-      // each has to start from the amount that the one before it left.
-      const adding = pantryQueueRef.current.then(() =>
-        addPurchaseToPantry(user.id, saved)
-      );
-      pantryQueueRef.current = adding;
-      await adding;
+    if (!isPurchased) {
+      recentPurchases.remove(itemId);
+    } else if (user) {
+      await queueForPantry(() => addPurchaseToPantry(user.id, saved));
     }
   };
 
