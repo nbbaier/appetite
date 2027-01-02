@@ -37,13 +37,20 @@ function writeAll(purchases: Record<string, RecentPurchase>) {
  * again, and what was bought last time is still there.
  */
 export const recentPurchases = {
-  get: (itemId: string): PantryPurchase | undefined =>
-    readAll()[itemId]?.purchase,
+  /**
+   * Removes the purchase while it is being taken back, so that another tab does
+   * not do that too. Save it again afterwards, until the item is unticked.
+   */
+  claim(itemId: string): RecentPurchase | undefined {
+    const { [itemId]: claimed, ...others } = readAll();
+    if (claimed) {
+      writeAll(others);
+    }
+    return claimed;
+  },
 
-  save(itemId: string, purchase: PantryPurchase) {
-    const all = readAll();
-    const boughtAt = all[itemId]?.boughtAt ?? Date.now();
-    writeAll({ ...all, [itemId]: { boughtAt, purchase } });
+  save(itemId: string, purchase: PantryPurchase, boughtAt = Date.now()) {
+    writeAll({ ...readAll(), [itemId]: { boughtAt, purchase } });
   },
 
   remove(itemId: string) {

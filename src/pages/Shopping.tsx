@@ -453,11 +453,15 @@ export function Shopping() {
   };
 
   const takePurchaseBack = async (itemId: string) => {
-    const purchase = recentPurchases.get(itemId);
-    if (!purchase || purchase.isTakenBack) {
+    const claimed = recentPurchases.claim(itemId);
+    if (!claimed) {
       return;
     }
+    const { boughtAt, purchase } = claimed;
     try {
+      if (purchase.isTakenBack) {
+        return;
+      }
       const result = await ingredientService.takeBackPurchase(purchase);
       if (result.kind === "updated") {
         applySavedIngredient(result.ingredient);
@@ -472,7 +476,7 @@ export function Shopping() {
       }
     } finally {
       // Kept until the item is unticked too, in case that fails
-      recentPurchases.save(itemId, purchase);
+      recentPurchases.save(itemId, purchase, boughtAt);
     }
   };
 

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -447,4 +448,29 @@ it("keeps the tick when the purchase could not be taken back", async () => {
   expect(toggle).toHaveBeenCalledExactlyOnceWith("s1", true);
   const checkbox = screen.getByRole<HTMLInputElement>("checkbox");
   await waitFor(() => expect(checkbox.checked).toBe(true));
+});
+
+it("takes a purchase back once when two tabs untick it together", async () => {
+  let finish: (result: never) => void = vi.fn();
+  const takeBack = vi
+    .spyOn(ingredientService, "takeBackPurchase")
+    .mockReturnValue(
+      new Promise<never>((resolve) => {
+        finish = resolve;
+      })
+    );
+  const toggle = await tickAndUntick(1);
+  await waitFor(() => expect(takeBack).toHaveBeenCalledOnce());
+
+  // The other tab, which loaded the list before
+  const otherTab = render(<Shopping />);
+  fireEvent.click(
+    await within(otherTab.container).findByRole("checkbox", { name: "Milk" })
+  );
+  await waitFor(() => expect(toggle).toHaveBeenLastCalledWith("s1", false));
+  await act(async () =>
+    finish({ kind: "deleted", ingredientId: "i2" } as never)
+  );
+  await waitFor(() => expect(toggle).toHaveBeenCalledTimes(3));
+  expect(takeBack).toHaveBeenCalledOnce();
 });
