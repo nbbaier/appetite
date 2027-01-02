@@ -137,3 +137,10 @@ export interface ChatMessage {
   suggestions?: string[] | null;
   timestamp: string;
 }
+
+/**
+ * A row to add. With an id, adding it again replaces it: see useDraftIds.
+ */
+export type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at"> & {
+  id?: string;
+};

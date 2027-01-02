@@ -33,6 +33,7 @@ import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { useSettings } from "../contexts/SettingsContext";
+import { useDraftIds } from "../hooks/useDraftIds";
 import { leftoverService } from "../lib/database";
 import { daysUntil } from "../lib/dates";
 import { handleApiError } from "../lib/errorUtils";
@@ -53,6 +54,7 @@ export function Leftovers() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingLeftover, setEditingLeftover] = useState<Leftover | null>(null);
   const [saving, setSaving] = useState(false);
+  const getLeftoverId = useDraftIds(showAddForm && !editingLeftover);
   const { settings } = useSettings();
   const [loadFailed, setLoadFailed] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -121,7 +123,7 @@ export function Leftovers() {
       if (editingLeftover) {
         await leftoverService.update(editingLeftover.id, data);
       } else {
-        await leftoverService.create(data);
+        await leftoverService.create({ ...data, id: getLeftoverId() });
       }
       await loadLeftovers();
       resetForm();

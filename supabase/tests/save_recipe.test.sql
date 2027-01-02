@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(42);
+SELECT plan(46);
 
 INSERT INTO auth.users (id, email) VALUES
   ('00000000-0000-4000-8000-0000000000a2', 'save-test-a@example.test'),
@@ -92,8 +92,8 @@ SELECT is(
   'the owner is the caller, whatever the input says'
 );
 SELECT is(
-  (SELECT count(*) FROM recipes WHERE id = '00000000-0000-4000-8000-000000000099'), 0::bigint,
-  'the id in the input is ignored'
+  (SELECT count(*) FROM recipes WHERE id = '00000000-0000-4000-8000-000000000099'), 1::bigint,
+  'a new recipe gets the id in the input'
 );
 SELECT results_eq(
   $$SELECT ingredient_name, quantity, unit, notes FROM recipe_ingredients
@@ -238,6 +238,25 @@ SELECT throws_ok(
 SELECT throws_ok(
   $$UPDATE recipe_ingredients SET notes = repeat('x', 501) WHERE ingredient_name = 'zz-mine'$$,
   '23514', NULL, 'the table refuses long notes without save_recipe too'
+);
+
+-- Adding with an id, as the app does, and again because the answer was lost
+SELECT save_recipe(pg_temp.input('{"id": "00000000-0000-4000-8000-000000000031", "title": "zz-save Once"}')) IS NULL AS failed \gset
+SELECT lives_ok(
+  $$SELECT save_recipe(pg_temp.input('{"id": "00000000-0000-4000-8000-000000000031", "title": "zz-save Once, edited"}'))$$,
+  'the same recipe can be added again'
+);
+SELECT is(
+  (SELECT array_agg(title) FROM recipes WHERE title LIKE 'zz-save Once%'),
+  ARRAY['zz-save Once, edited'], 'it is there once, as it was last sent'
+);
+SELECT is(
+  (SELECT count(*)::int FROM recipe_ingredients WHERE recipe_id = '00000000-0000-4000-8000-000000000031'),
+  2, 'its ingredients are there once'
+);
+SELECT throws_ok(
+  $$SELECT save_recipe(pg_temp.input('{"id": "00000000-0000-4000-8000-000000000022"}'))$$,
+  '23505', NULL, 'the id of another user''s recipe cannot be used'
 );
 
 RESET ROLE;

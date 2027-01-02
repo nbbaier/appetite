@@ -28,6 +28,7 @@ import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { usePantry } from "../contexts/PantryContext";
 import { RecipeProvider, useRecipe } from "../contexts/RecipeContext";
+import { useDraftIds } from "../hooks/useDraftIds";
 import { MATCH_LIMIT, usePantryMatches } from "../hooks/usePantryMatches";
 import type { RecipeMatchResult } from "../lib/database";
 import {
@@ -167,6 +168,9 @@ function RecipeContent() {
     editing?: RecipeWithDetails;
   } | null>(null);
   const [openingEdit, setOpeningEdit] = useState(false);
+  const getRecipeId = useDraftIds(recipeForm);
+  const getItemId = useDraftIds(showAddToShoppingModal);
+  const getLeftoverId = useDraftIds(showCreateLeftoverModal);
   // Goes up when the details close, so the edit form does not open after that.
   const latestEditRef = useRef(0);
   const [deletingRecipe, setDeletingRecipe] = useState(false);
@@ -343,7 +347,7 @@ function RecipeContent() {
       try {
         const saved = editedId
           ? await updateRecipe(editedId, input)
-          : await addRecipe(input);
+          : await addRecipe(input, getRecipeId());
         clearCache(`recipes_all_${user?.id}`);
         reloadMatchesAfterChange(saved.recipe.id, saved.ingredients.length > 0);
         setRecipeForm(null);
@@ -354,7 +358,14 @@ function RecipeContent() {
         );
       }
     },
-    [recipeForm, updateRecipe, addRecipe, user, reloadMatchesAfterChange]
+    [
+      recipeForm,
+      updateRecipe,
+      addRecipe,
+      getRecipeId,
+      user,
+      reloadMatchesAfterChange,
+    ]
   );
 
   const handleBookmark = useCallback(
@@ -377,7 +388,8 @@ function RecipeContent() {
       await shoppingListService.createFromRecipe(
         selectedShoppingListId,
         selectedRecipe.id,
-        userIngredients
+        userIngredients,
+        getItemId
       );
       setShowAddToShoppingModal(false);
       setSelectedShoppingListId("");
@@ -392,7 +404,7 @@ function RecipeContent() {
     } finally {
       setAddingToShopping(false);
     }
-  }, [selectedRecipe, selectedShoppingListId, userIngredients]);
+  }, [selectedRecipe, selectedShoppingListId, userIngredients, getItemId]);
 
   const createLeftoverFromRecipe = useCallback(async () => {
     if (!(selectedRecipe && user)) {
@@ -406,7 +418,8 @@ function RecipeContent() {
         selectedRecipe.title,
         2, // Default 2 portions
         "portions",
-        "Created from recipe"
+        "Created from recipe",
+        getLeftoverId()
       );
       setShowCreateLeftoverModal(false);
       toast.success(`Created leftover entry for "${selectedRecipe.title}"!`);
@@ -416,7 +429,7 @@ function RecipeContent() {
     } finally {
       setCreatingLeftover(false);
     }
-  }, [selectedRecipe, user]);
+  }, [selectedRecipe, user, getLeftoverId]);
 
   // One rule for the count, the banner and the badge in the details
   const completeMatches = useMemo(

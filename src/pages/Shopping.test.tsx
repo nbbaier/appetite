@@ -96,7 +96,8 @@ it("loads recipes only when the modal opens and keeps the search text", async ()
     expect(shoppingListService.createFromRecipe).toHaveBeenCalledWith(
       "l1",
       "r1",
-      pantry.ingredients
+      pantry.ingredients,
+      expect.any(Function)
     )
   );
   expect(getAll).toHaveBeenCalledOnce();
@@ -248,4 +249,34 @@ it("stays open while a recipe is added, and after that failed", async () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
   pressEscape();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("adds an item once when the answer to the first try was lost", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  const create = vi
+    .spyOn(shoppingListService, "createItem")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(listItem as never);
+  render(<Shopping />);
+  await screen.findByText("Milk");
+  const open = () =>
+    fireEvent.click(screen.getAllByRole("button", { name: "Add Item" })[0]);
+  const submit = (name: string) => {
+    const input = screen.getByLabelText("Item Name");
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+  };
+  open();
+  submit("Eggs");
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  submit("Brown eggs");
+  await waitFor(() => expect(screen.queryByLabelText("Item Name")).toBeNull());
+  open();
+  submit("Flour");
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+
+  const [first, retry, next] = create.mock.calls.map(([item]) => item.id);
+  expect(first).toBeTruthy();
+  expect(retry).toBe(first);
+  expect(next).not.toBe(first);
 });

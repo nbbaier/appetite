@@ -119,3 +119,48 @@ describe("recipeService.delete", () => {
     expect(await recipeService.delete(USER_ID)).toBe(expected);
   });
 });
+
+it.each([
+  ["a new ingredient", []],
+  ["an ingredient that is there", [{ ...rice, quantity: 1.1 }]],
+])(
+  "counts a purchase once when the first answer was lost: %s",
+  async (_name, pantry) => {
+    const row = (fields: object) => ({
+      notes: "",
+      expiration_date: null,
+      low_stock_threshold: 1,
+      id: "22222222-2222-4222-8222-222222222222",
+      created_at: TIMESTAMP,
+      updated_at: TIMESTAMP,
+      ...fields,
+    });
+    let stored = pantry.map(row);
+    let writes = 0;
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((_url, init) => {
+      if (init?.method === "GET") {
+        return Promise.resolve(Response.json(stored));
+      }
+      writes += 1;
+      stored = [row({ ...stored[0], ...JSON.parse(String(init?.body)) })];
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    const attempt = {};
+    const add = () =>
+      ingredientService.addOrUpdateFromShopping(
+        USER_ID,
+        "Rice",
+        2.2,
+        "kg",
+        "Grains",
+        attempt
+      );
+    await expect(add()).rejects.toMatchObject({
+      message: expect.stringContaining("Failed to fetch"),
+    });
+    const saved = await add();
+    expect(saved.quantity).toBe(pantry.length > 0 ? 3.3 : 2.2);
+    expect(writes).toBe(1);
+  }
+);

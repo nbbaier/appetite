@@ -78,16 +78,18 @@ export const ingredientSchema = ingredientFields.extend({
   low_stock_threshold: nullableColumn(z.number()),
 });
 
-export const ingredientInsertSchema = ingredientFields.omit({
-  id: true,
-  created_at: true,
-  updated_at: true,
-});
+export const ingredientInsertSchema = ingredientFields
+  .omit({
+    created_at: true,
+    updated_at: true,
+  })
+  .partial({ id: true });
 
 export const ingredientUpdateSchema = ingredientInsertSchema
   .extend(savedAmountFields)
   .partial()
   .omit({
+    id: true,
     user_id: true,
   });
 
@@ -242,15 +244,17 @@ export const shoppingListSchema = shoppingListFields.extend({
   description: nullableColumn(z.string()),
 });
 
-export const shoppingListInsertSchema = shoppingListFields.omit({
-  id: true,
-  created_at: true,
-  updated_at: true,
-});
+export const shoppingListInsertSchema = shoppingListFields
+  .omit({
+    created_at: true,
+    updated_at: true,
+  })
+  .partial({ id: true });
 
 export const shoppingListUpdateSchema = shoppingListInsertSchema
   .partial()
   .omit({
+    id: true,
     user_id: true,
   });
 
@@ -294,16 +298,18 @@ export const shoppingListItemSchema = shoppingListItemFields.extend({
   recipe_id: nullableColumn(uuidSchema),
 });
 
-export const shoppingListItemInsertSchema = shoppingListItemFields.omit({
-  id: true,
-  created_at: true,
-  updated_at: true,
-});
+export const shoppingListItemInsertSchema = shoppingListItemFields
+  .omit({
+    created_at: true,
+    updated_at: true,
+  })
+  .partial({ id: true });
 
 export const shoppingListItemUpdateSchema = shoppingListItemInsertSchema
   .extend(savedAmountFields)
   .partial()
   .omit({
+    id: true,
     shopping_list_id: true,
   });
 
@@ -438,16 +444,18 @@ export const leftoverSchema = leftoverFields.extend({
   notes: nullableColumn(z.string()),
 });
 
-export const leftoverInsertSchema = leftoverFields.omit({
-  id: true,
-  created_at: true,
-  updated_at: true,
-});
+export const leftoverInsertSchema = leftoverFields
+  .omit({
+    created_at: true,
+    updated_at: true,
+  })
+  .partial({ id: true });
 
 export const leftoverUpdateSchema = leftoverInsertSchema
   .extend(savedAmountFields)
   .partial()
   .omit({
+    id: true,
     user_id: true,
   });
 

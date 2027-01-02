@@ -23,7 +23,7 @@ type DetailsStatus = "loading" | "ready" | "error";
 /** Every change rejects if it was not saved, and then leaves the lists as they were. */
 interface RecipeContextType {
   /** Saves the recipe with its ingredients and steps, and resolves to them. */
-  addRecipe: (input: RecipeInput) => Promise<RecipeWithDetails>;
+  addRecipe: (input: RecipeInput, newId?: string) => Promise<RecipeWithDetails>;
   bookmarkedRecipes: string[];
   /**
    * Resolves to false if no row was deleted: the recipe was already gone or is
@@ -262,8 +262,8 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const addRecipe = useCallback(
-    async (input: RecipeInput) => {
-      const saved = await recipeService.create(input);
+    async (input: RecipeInput, newId?: string) => {
+      const saved = await recipeService.create(input, newId);
       applySavedChange({ recipes: (list) => insertRecipe(list, saved.recipe) });
       return saved;
     },
