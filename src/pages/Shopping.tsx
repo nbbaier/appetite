@@ -376,9 +376,6 @@ export function Shopping() {
     userId: string,
     item: ShoppingListItem
   ) => {
-    const attempts = pantryAttemptsRef.current;
-    const attempt = attempts.get(item.id) ?? {};
-    attempts.set(item.id, attempt);
     try {
       const saved = await shoppingListService.addToPantryFromShopping(
         userId,
@@ -386,9 +383,8 @@ export function Shopping() {
         item.quantity,
         item.unit,
         item.category,
-        attempt
+        { attempts: pantryAttemptsRef.current, purchaseId: item.id }
       );
-      attempts.delete(item.id);
       applySavedIngredient(saved);
     } catch (error) {
       // Take the mark off again, so that marking it once more adds it.

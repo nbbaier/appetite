@@ -70,14 +70,49 @@ export interface LimitedRows<T> {
   total: number;
 }
 
-/**
- * What adding a purchase to the pantry was about to save. Pass the same object
- * when trying again after a failure, so that the purchase is not counted twice
- * if it was saved after all.
- */
+/** A purchase of which nobody knows yet whether the pantry has it. */
 export interface PantryAttempt {
-  id?: string;
+  id: string;
+  /** The amount it would bring an ingredient to that was there already. */
   quantity?: number;
+  /** The ingredient it was added to, once that is certain. */
+  savedId?: string;
+  /** When that ingredient had last changed before. */
+  updatedAt?: string;
+}
+
+/**
+ * Keeps a purchase from being counted twice. Pass the same `attempts` for every
+ * purchase, and the same `purchaseId` when trying one again after a failure.
+ */
+export interface PantryRetry {
+  attempts: Map<string, PantryAttempt>;
+  purchaseId: string;
+}
+
+const NO_RETRY = (): PantryRetry => ({ attempts: new Map(), purchaseId: "" });
+
+/** Finds out from the current rows which of the attempts were saved. */
+function settleAttempts(
+  attempts: Map<string, PantryAttempt>,
+  rows: Ingredient[] | null
+) {
+  for (const [purchaseId, attempt] of attempts) {
+    const row = rows?.find(({ id }) => id === attempt.id);
+    if (!row || attempt.savedId) {
+      continue;
+    }
+    const isNew = attempt.quantity === undefined;
+    const wasSaved =
+      isNew ||
+      (row.quantity === attempt.quantity &&
+        row.updated_at !== attempt.updatedAt);
+    if (wasSaved) {
+      attempts.set(purchaseId, { ...attempt, savedId: row.id });
+    } else {
+      attempts.delete(purchaseId);
+    }
+  }
 }
 
 // get_low_stock_ingredients filters by user but does not return user_id
@@ -264,7 +299,7 @@ export const ingredientService = {
     quantity: number,
     unit: string,
     category = "Other",
-    attempt: PantryAttempt = {}
+    { attempts, purchaseId }: PantryRetry = NO_RETRY()
   ): Promise<Ingredient> {
     // First, check if an ingredient with similar name already exists
     const { data: existingIngredients, error: searchError } = await supabase
@@ -277,11 +312,13 @@ export const ingredientService = {
       throw searchError;
     }
 
+    // Before this purchase changes an amount that they are compared with
+    settleAttempts(attempts, existingIngredients);
     const savedEarlier = existingIngredients?.find(
-      (ingredient: Ingredient) =>
-        ingredient.id === attempt.id && ingredient.quantity === attempt.quantity
+      ({ id }: Ingredient) => id === attempts.get(purchaseId)?.savedId
     );
     if (savedEarlier) {
+      attempts.delete(purchaseId);
       return validateOrThrow(ingredientSchema, savedEarlier);
     }
 
@@ -298,19 +335,23 @@ export const ingredientService = {
       // Rounded like the column
       const newQuantity =
         Math.round(((existingIngredient.quantity || 0) + quantity) * 100) / 100;
-      attempt.id = existingIngredient.id;
-      attempt.quantity = newQuantity;
-
-      return await this.update(existingIngredient.id, {
+      attempts.set(purchaseId, {
+        id: existingIngredient.id,
+        quantity: newQuantity,
+        updatedAt: existingIngredient.updated_at,
+      });
+      const updated = await this.update(existingIngredient.id, {
         quantity: newQuantity,
         unit: unit || existingIngredient.unit, // Keep existing unit if new one is empty
       });
+      attempts.delete(purchaseId);
+      return updated;
     }
     // Create new ingredient
-    attempt.id = crypto.randomUUID();
-    attempt.quantity = Math.round(quantity * 100) / 100;
-    return await this.create({
-      id: attempt.id,
+    const newId = crypto.randomUUID();
+    attempts.set(purchaseId, { id: newId });
+    const created = await this.create({
+      id: newId,
       user_id: userId,
       name: itemName,
       quantity,
@@ -318,6 +359,8 @@ export const ingredientService = {
       category,
       notes: "Added from shopping list",
     });
+    attempts.delete(purchaseId);
+    return created;
   },
 
   async getLowStockItems(
@@ -891,7 +934,7 @@ export const shoppingListService = {
     quantity: number,
     unit: string,
     category = "Other",
-    attempt?: PantryAttempt
+    retry?: PantryRetry
   ): Promise<Ingredient> {
     return await ingredientService.addOrUpdateFromShopping(
       userId,
@@ -899,7 +942,7 @@ export const shoppingListService = {
       quantity,
       unit,
       category,
-      attempt
+      retry
     );
   },
 };

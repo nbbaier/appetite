@@ -3,6 +3,7 @@ import {
   clearCache,
   getFromCache,
   ingredientService,
+  type PantryRetry,
   recipeService,
   startCacheLoad,
 } from "./database";
@@ -120,47 +121,77 @@ describe("recipeService.delete", () => {
   });
 });
 
-it.each([
-  ["a new ingredient", []],
-  ["an ingredient that is there", [{ ...rice, quantity: 1.1 }]],
-])(
-  "counts a purchase once when the first answer was lost: %s",
-  async (_name, pantry) => {
-    const row = (fields: object) => ({
-      notes: "",
-      expiration_date: null,
-      low_stock_threshold: 1,
-      id: "22222222-2222-4222-8222-222222222222",
-      created_at: TIMESTAMP,
-      updated_at: TIMESTAMP,
-      ...fields,
-    });
-    let stored = pantry.map(row);
+describe("purchases whose answer was lost", () => {
+  const stored = (fields: object) => ({
+    ...rice,
+    notes: "",
+    expiration_date: null,
+    low_stock_threshold: 1,
+    id: "22222222-2222-4222-8222-222222222222",
+    created_at: TIMESTAMP,
+    updated_at: TIMESTAMP,
+    ...fields,
+  });
+  let pantry: ReturnType<typeof stored>[];
+  // What happens to the next writes. After that, they work.
+  let outcomes: ("answer lost" | "not saved")[];
+  let attempts: PantryRetry["attempts"];
+  const buy = (purchaseId: string, quantity: number) =>
+    ingredientService.addOrUpdateFromShopping(
+      USER_ID,
+      "Rice",
+      quantity,
+      "kg",
+      "Grains",
+      { attempts, purchaseId }
+    );
+
+  beforeEach(() => {
+    attempts = new Map();
     let writes = 0;
     fetchMock.mockReset();
     fetchMock.mockImplementation((_url, init) => {
       if (init?.method === "GET") {
-        return Promise.resolve(Response.json(stored));
+        return Promise.resolve(Response.json(pantry));
       }
-      writes += 1;
-      stored = [row({ ...stored[0], ...JSON.parse(String(init?.body)) })];
-      return Promise.reject(new TypeError("Failed to fetch"));
+      const outcome = outcomes.shift();
+      if (outcome !== "not saved") {
+        writes += 1;
+        pantry = [
+          stored({
+            ...pantry[0],
+            ...JSON.parse(String(init?.body)),
+            updated_at: `2026-12-31T00:00:0${writes}+00:00`,
+          }),
+        ];
+      }
+      return outcome
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : Promise.resolve(Response.json(pantry[0]));
     });
-    const attempt = {};
-    const add = () =>
-      ingredientService.addOrUpdateFromShopping(
-        USER_ID,
-        "Rice",
-        2.2,
-        "kg",
-        "Grains",
-        attempt
-      );
-    await expect(add()).rejects.toMatchObject({
-      message: expect.stringContaining("Failed to fetch"),
-    });
-    const saved = await add();
-    expect(saved.quantity).toBe(pantry.length > 0 ? 3.3 : 2.2);
-    expect(writes).toBe(1);
-  }
-);
+  });
+
+  it.each([
+    ["a new ingredient", [], 2.2],
+    ["one that is there", [stored({ quantity: 1.1 })], 3.3],
+  ])("are counted once: %s", async (_name, before, total) => {
+    pantry = before;
+    outcomes = ["answer lost"];
+    await expect(buy("a", 2.2)).rejects.toBeTruthy();
+    expect((await buy("a", 2.2)).quantity).toBe(total);
+    // Marked as bought once more, on purpose
+    expect((await buy("a", 1)).quantity).toBeCloseTo(total + 1);
+  });
+
+  it.each(["answer lost", "not saved"] as const)(
+    "are told apart from another purchase: %s",
+    async (outcome) => {
+      pantry = [stored({ quantity: 1 })];
+      outcomes = [outcome];
+      await expect(buy("a", 1)).rejects.toBeTruthy();
+      await buy("b", 1);
+      await buy("a", 1);
+      expect(pantry[0].quantity).toBe(3);
+    }
+  );
+});
