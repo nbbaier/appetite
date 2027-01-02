@@ -129,6 +129,32 @@ export interface PantryRetry {
 
 const NO_RETRY = (): PantryRetry => ({ attempts: new Map(), purchaseId: "" });
 
+const ADD_TRIES = 5;
+
+/**
+ * Changes an ingredient, or deletes it without `changes`, but only if nobody
+ * changed it since it was read, such as on another phone. Undefined if so.
+ */
+async function changeIfStillAsRead(
+  { id, updated_at }: Ingredient,
+  changes?: Pick<Ingredient, "quantity" | "unit">
+): Promise<Ingredient | undefined> {
+  const table = supabase.from("ingredients");
+  const { data, error } = await (changes
+    ? table.update(validateOrThrow(ingredientUpdateSchema, changes))
+    : table.delete()
+  )
+    .eq("id", id)
+    .eq("updated_at", updated_at)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+  return data ? validateOrThrow(ingredientSchema, data) : undefined;
+}
+
 /** Finds out from the current rows which of the attempts were saved. */
 function settleAttempts(
   attempts: Map<string, PantryAttempt>,
@@ -409,7 +435,8 @@ export const ingredientService = {
     quantity: number,
     unit: string,
     category = "Other",
-    { attempts, purchaseId }: PantryRetry = NO_RETRY()
+    { attempts, purchaseId }: PantryRetry = NO_RETRY(),
+    triesLeft = ADD_TRIES
   ): Promise<{ ingredient: Ingredient; purchase: PantryPurchase }> {
     // First, check if an ingredient with similar name already exists
     const { data: existingIngredients, error: searchError } = await supabase
@@ -455,11 +482,26 @@ export const ingredientService = {
         updatedAt: existingIngredient.updated_at,
       };
       attempts.set(purchaseId, attempt);
-      const updated = await this.update(existingIngredient.id, {
+      const updated = await changeIfStillAsRead(existingIngredient, {
         quantity: newQuantity,
         unit: unit || existingIngredient.unit, // Keep existing unit if new one is empty
       });
       attempts.delete(purchaseId);
+      if (!updated) {
+        if (triesLeft <= 1) {
+          throw new Error("Your pantry keeps changing. Please try again.");
+        }
+        // Start again from the amount that is there now
+        return this.addOrUpdateFromShopping(
+          userId,
+          itemName,
+          quantity,
+          unit,
+          category,
+          { attempts, purchaseId },
+          triesLeft - 1
+        );
+      }
       return { ingredient: updated, purchase: toPurchase(updated, attempt) };
     }
     // Create new ingredient
@@ -531,20 +573,12 @@ export const ingredientService = {
       purchase.takeBackAttempt = { quantity, updatedAt: row.updated_at };
       onAttempt?.();
     }
-    const table = supabase.from("ingredients");
-    const change = removesRow
-      ? table.delete()
-      : table.update({ quantity, unit: isUnchanged ? unitBefore : unit });
-    // Only if nobody changed it since it was read, such as on another device
-    const { data: changed, error: changeError } = await change
-      .eq("id", ingredientId)
-      .eq("updated_at", row.updated_at)
-      .select()
-      .maybeSingle();
-
-    if (changeError) {
-      throw changeError;
-    }
+    const changed = await changeIfStillAsRead(
+      row,
+      removesRow
+        ? undefined
+        : { quantity, unit: isUnchanged ? unitBefore : unit }
+    );
     if (!changed) {
       purchase.takeBackAttempt = undefined;
       throw new Error("Your pantry has just changed. Please try again.");
@@ -552,10 +586,7 @@ export const ingredientService = {
     purchase.isTakenBack = true;
     return removesRow
       ? { kind: "deleted", ingredientId }
-      : {
-          kind: "updated",
-          ingredient: validateOrThrow(ingredientSchema, changed),
-        };
+      : { kind: "updated", ingredient: changed };
   },
 
   async getLowStockItems(

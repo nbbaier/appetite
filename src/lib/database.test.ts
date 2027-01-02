@@ -407,4 +407,39 @@ describe("purchases whose answer was lost", () => {
     await takeBack(JSON.parse(saved));
     expect(pantry[0].quantity).toBe(5);
   });
+
+  it.each([
+    [1, 9],
+    [Number.POSITIVE_INFINITY, undefined],
+  ])(
+    "keep what another phone adds meanwhile, %d times",
+    async (interruptions, total) => {
+      pantry = [stored({ quantity: 5 })];
+      outcomes = [];
+      let count = 0;
+      const answer = fetchMock.getMockImplementation();
+      fetchMock.mockImplementation((url, init) => {
+        const isWrite = init?.method === "PATCH";
+        if (isWrite && count < interruptions) {
+          count += 1;
+          use({
+            quantity: pantry[0].quantity + 2,
+            updated_at: `2026-12-31T00:02:0${count}+00:00`,
+          });
+        }
+        const readAt = new URL(String(url)).searchParams.get("updated_at");
+        return isWrite && readAt !== `eq.${pantry[0].updated_at}`
+          ? Promise.resolve(Response.json([]))
+          : (answer as NonNullable<typeof answer>)(url, init);
+      });
+      const buying = buy("a", 2);
+      if (total === undefined) {
+        await expect(buying).rejects.toThrow("try again");
+        expect(attempts.size).toBe(0);
+      } else {
+        expect((await buying).ingredient.quantity).toBe(total);
+      }
+      expect(pantry[0].quantity).toBe(total ?? 5 + 2 * count);
+    }
+  );
 });
