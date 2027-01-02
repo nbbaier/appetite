@@ -4,6 +4,7 @@ import type {
   Conversation,
   Ingredient,
   Leftover,
+  NewRow,
   Recipe,
   RecipeIngredient,
   RecipeInstruction,
@@ -67,6 +68,51 @@ function toWholePercentage(percentage: number, isComplete: boolean): number {
 export interface LimitedRows<T> {
   rows: T[];
   total: number;
+}
+
+/** A purchase of which nobody knows yet whether the pantry has it. */
+export interface PantryAttempt {
+  id: string;
+  /** The amount it would bring an ingredient to that was there already. */
+  quantity?: number;
+  /** The ingredient it was added to, once that is certain. */
+  savedId?: string;
+  /** When that ingredient had last changed before. */
+  updatedAt?: string;
+}
+
+/**
+ * Keeps a purchase from being counted twice. Pass the same `attempts` for every
+ * purchase, and the same `purchaseId` when trying one again after a failure.
+ */
+export interface PantryRetry {
+  attempts: Map<string, PantryAttempt>;
+  purchaseId: string;
+}
+
+const NO_RETRY = (): PantryRetry => ({ attempts: new Map(), purchaseId: "" });
+
+/** Finds out from the current rows which of the attempts were saved. */
+function settleAttempts(
+  attempts: Map<string, PantryAttempt>,
+  rows: Ingredient[] | null
+) {
+  for (const [purchaseId, attempt] of attempts) {
+    const row = rows?.find(({ id }) => id === attempt.id);
+    if (!row || attempt.savedId) {
+      continue;
+    }
+    const isNew = attempt.quantity === undefined;
+    const wasSaved =
+      isNew ||
+      (row.quantity === attempt.quantity &&
+        row.updated_at !== attempt.updatedAt);
+    if (wasSaved) {
+      attempts.set(purchaseId, { ...attempt, savedId: row.id });
+    } else {
+      attempts.delete(purchaseId);
+    }
+  }
 }
 
 // get_low_stock_ingredients filters by user but does not return user_id
@@ -153,15 +199,13 @@ export const ingredientService = {
     return validateArrayOrThrow(ingredientSchema, data || []);
   },
 
-  async create(
-    ingredient: Omit<Ingredient, "id" | "created_at" | "updated_at">
-  ): Promise<Ingredient> {
+  async create(ingredient: NewRow<Ingredient>): Promise<Ingredient> {
     // Validate input data
     const validatedInput = validateOrThrow(ingredientInsertSchema, ingredient);
 
     const { data, error } = await supabase
       .from("ingredients")
-      .insert([validatedInput])
+      .upsert(validatedInput)
       .select()
       .single();
 
@@ -174,12 +218,10 @@ export const ingredientService = {
   },
 
   /**
-   * Inserts all ingredients in one statement, so the batch is all or nothing:
+   * Adds all ingredients in one statement, so the batch is all or nothing:
    * if any row is invalid or rejected, none are saved.
    */
-  async createMany(
-    ingredients: Omit<Ingredient, "id" | "created_at" | "updated_at">[]
-  ): Promise<Ingredient[]> {
+  async createMany(ingredients: NewRow<Ingredient>[]): Promise<Ingredient[]> {
     const validatedInputs = validateArrayOrThrow(
       ingredientInsertSchema,
       ingredients
@@ -190,7 +232,7 @@ export const ingredientService = {
     // get null instead of the column default.
     const { data, error } = await supabase
       .from("ingredients")
-      .insert(validatedInputs, { defaultToNull: false })
+      .upsert(validatedInputs, { defaultToNull: false })
       .select();
 
     if (error) {
@@ -256,7 +298,8 @@ export const ingredientService = {
     itemName: string,
     quantity: number,
     unit: string,
-    category = "Other"
+    category = "Other",
+    { attempts, purchaseId }: PantryRetry = NO_RETRY()
   ): Promise<Ingredient> {
     // First, check if an ingredient with similar name already exists
     const { data: existingIngredients, error: searchError } = await supabase
@@ -269,6 +312,16 @@ export const ingredientService = {
       throw searchError;
     }
 
+    // Before this purchase changes an amount that they are compared with
+    settleAttempts(attempts, existingIngredients);
+    const savedEarlier = existingIngredients?.find(
+      ({ id }: Ingredient) => id === attempts.get(purchaseId)?.savedId
+    );
+    if (savedEarlier) {
+      attempts.delete(purchaseId);
+      return validateOrThrow(ingredientSchema, savedEarlier);
+    }
+
     // Find exact or close match
     const existingIngredient = existingIngredients?.find(
       (ingredient: Ingredient) =>
@@ -279,15 +332,26 @@ export const ingredientService = {
 
     if (existingIngredient) {
       // Update existing ingredient quantity
-      const newQuantity = (existingIngredient.quantity || 0) + quantity;
-
-      return await this.update(existingIngredient.id, {
+      // Rounded like the column
+      const newQuantity =
+        Math.round(((existingIngredient.quantity || 0) + quantity) * 100) / 100;
+      attempts.set(purchaseId, {
+        id: existingIngredient.id,
+        quantity: newQuantity,
+        updatedAt: existingIngredient.updated_at,
+      });
+      const updated = await this.update(existingIngredient.id, {
         quantity: newQuantity,
         unit: unit || existingIngredient.unit, // Keep existing unit if new one is empty
       });
+      attempts.delete(purchaseId);
+      return updated;
     }
     // Create new ingredient
-    return await this.create({
+    const newId = crypto.randomUUID();
+    attempts.set(purchaseId, { id: newId });
+    const created = await this.create({
+      id: newId,
       user_id: userId,
       name: itemName,
       quantity,
@@ -295,6 +359,8 @@ export const ingredientService = {
       category,
       notes: "Added from shopping list",
     });
+    attempts.delete(purchaseId);
+    return created;
   },
 
   async getLowStockItems(
@@ -352,10 +418,10 @@ export const ingredientService = {
  */
 async function saveRecipe(
   input: RecipeInput,
-  id?: string
+  { id, newId }: { id?: string; newId?: string }
 ): Promise<RecipeWithDetails> {
   const { data, error } = await supabase.rpc("save_recipe", {
-    p_recipe: validateOrThrow(recipeInputSchema, input),
+    p_recipe: { ...validateOrThrow(recipeInputSchema, input), id: newId },
     ...(id && { p_recipe_id: id }),
   });
 
@@ -536,13 +602,14 @@ export const recipeService = {
     return canCookRecipes;
   },
 
-  create(input: RecipeInput): Promise<RecipeWithDetails> {
-    return saveRecipe(input);
+  // With an id, adding the recipe again replaces it: see useDraftIds
+  create(input: RecipeInput, newId?: string): Promise<RecipeWithDetails> {
+    return saveRecipe(input, { newId });
   },
 
   // Replaces every field, ingredient and step
   update(id: string, input: RecipeInput): Promise<RecipeWithDetails> {
-    return saveRecipe(input, id);
+    return saveRecipe(input, { id });
   },
 
   // Returns false when no row was deleted, which is not an error to PostgREST
@@ -664,15 +731,13 @@ export const shoppingListService = {
     ) as ShoppingList[];
   },
 
-  async createList(
-    list: Omit<ShoppingList, "id" | "created_at" | "updated_at">
-  ): Promise<ShoppingList> {
+  async createList(list: NewRow<ShoppingList>): Promise<ShoppingList> {
     // Validate input data
     const validatedInput = validateOrThrow(shoppingListInsertSchema, list);
 
     const { data, error } = await supabase
       .from("shopping_lists")
-      .insert([validatedInput])
+      .upsert(validatedInput)
       .select()
       .single();
 
@@ -732,15 +797,13 @@ export const shoppingListService = {
     return validateArrayOrThrow(shoppingListItemSchema, data || []);
   },
 
-  async createItem(
-    item: Omit<ShoppingListItem, "id" | "created_at" | "updated_at">
-  ): Promise<ShoppingListItem> {
+  async createItem(item: NewRow<ShoppingListItem>): Promise<ShoppingListItem> {
     // Validate input data
     const validatedInput = validateOrThrow(shoppingListItemInsertSchema, item);
 
     const { data, error } = await supabase
       .from("shopping_list_items")
-      .insert([validatedInput])
+      .upsert(validatedInput)
       .select()
       .single();
 
@@ -810,7 +873,8 @@ export const shoppingListService = {
   async createFromRecipe(
     listId: string,
     recipeId: string,
-    userIngredients: Ingredient[]
+    userIngredients: Ingredient[],
+    getDraftId: (key: string) => string
   ): Promise<ShoppingListItem[]> {
     // Get recipe ingredients
     const recipeIngredients = await recipeService.getIngredients(recipeId);
@@ -831,6 +895,7 @@ export const shoppingListService = {
 
     // Create shopping list items
     const items = neededIngredients.map((ingredient) => ({
+      id: getDraftId(`${listId} ${ingredient.id}`),
       shopping_list_id: listId,
       name: ingredient.ingredient_name,
       quantity: ingredient.quantity,
@@ -853,7 +918,7 @@ export const shoppingListService = {
 
     const { data, error } = await supabase
       .from("shopping_list_items")
-      .insert(validatedItems)
+      .upsert(validatedItems)
       .select();
 
     if (error) {
@@ -868,14 +933,16 @@ export const shoppingListService = {
     itemName: string,
     quantity: number,
     unit: string,
-    category = "Other"
+    category = "Other",
+    retry?: PantryRetry
   ): Promise<Ingredient> {
     return await ingredientService.addOrUpdateFromShopping(
       userId,
       itemName,
       quantity,
       unit,
-      category
+      category,
+      retry
     );
   },
 };
@@ -910,15 +977,13 @@ export const leftoverService = {
     return validateArrayOrThrow(leftoverSchema, data || []);
   },
 
-  async create(
-    leftover: Omit<Leftover, "id" | "created_at" | "updated_at">
-  ): Promise<Leftover> {
+  async create(leftover: NewRow<Leftover>): Promise<Leftover> {
     // Validate input data
     const validatedInput = validateOrThrow(leftoverInsertSchema, leftover);
 
     const { data, error } = await supabase
       .from("leftovers")
-      .insert([validatedInput])
+      .upsert(validatedInput)
       .select()
       .single();
 
@@ -986,9 +1051,11 @@ export const leftoverService = {
     recipeName: string,
     quantity = 1,
     unit = "portions",
-    notes?: string
+    notes?: string,
+    id?: string
   ): Promise<Leftover> {
     return await this.create({
+      id,
       user_id: userId,
       name: `${recipeName} (Leftovers)`,
       quantity,

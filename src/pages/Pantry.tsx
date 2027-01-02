@@ -44,6 +44,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { usePantry } from "../contexts/PantryContext";
 import { useSettings } from "../contexts/SettingsContext";
+import { useDraftIds } from "../hooks/useDraftIds";
 import { useIngredientHistory } from "../hooks/useIngredientHistory";
 import { daysUntil, parseCalendarDate } from "../lib/dates";
 import { handleApiError } from "../lib/errorUtils";
@@ -150,6 +151,7 @@ export function Pantry() {
   const [editingIngredient, setEditingIngredient] = useState<Ingredient | null>(
     null
   );
+  const getIngredientId = useDraftIds(showAddForm && !editingIngredient);
   const [showNaturalLanguageInput, setShowNaturalLanguageInput] =
     useState(false);
   const [naturalLanguageText, setNaturalLanguageText] = useState("");
@@ -247,7 +249,7 @@ export function Pantry() {
         if (editingIngredient) {
           await updateIngredient(editingIngredient.id, ingredientData);
         } else {
-          await addIngredient(ingredientData);
+          await addIngredient({ ...ingredientData, id: getIngredientId() });
         }
         reset();
         setShowAddForm(false);
@@ -266,6 +268,7 @@ export function Pantry() {
       editingIngredient,
       updateIngredient,
       addIngredient,
+      getIngredientId,
       reset,
       showSaveError,
     ]

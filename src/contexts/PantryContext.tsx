@@ -11,17 +11,13 @@ import {
 import { type RowChange, useTableChanges } from "../hooks/useTableChanges";
 import { ingredientService } from "../lib/database";
 import { logError } from "../lib/errorUtils";
-import type { Ingredient } from "../types";
+import type { Ingredient, NewRow } from "../types";
 import { useAuth } from "./AuthContext";
 
 /** Every change rejects if it was not saved, and then leaves the list as it was. */
 interface PantryContextType {
-  addIngredient: (
-    ingredient: Omit<Ingredient, "id" | "created_at" | "updated_at">
-  ) => Promise<void>;
-  addIngredients: (
-    ingredients: Omit<Ingredient, "id" | "created_at" | "updated_at">[]
-  ) => Promise<void>;
+  addIngredient: (ingredient: NewRow<Ingredient>) => Promise<void>;
+  addIngredients: (ingredients: NewRow<Ingredient>[]) => Promise<void>;
   /** Puts a row that was just written elsewhere (e.g. Shopping) into the list. */
   applySavedIngredient: (saved: Ingredient) => void;
   deleteIngredient: (id: string) => Promise<void>;
@@ -233,9 +229,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const addIngredient = useCallback(
-    async (
-      ingredient: Omit<Ingredient, "id" | "created_at" | "updated_at">
-    ) => {
+    async (ingredient: NewRow<Ingredient>) => {
       if (!user) {
         return;
       }
@@ -247,12 +241,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const addIngredients = useCallback(
-    async (
-      ingredientsToCreate: Omit<
-        Ingredient,
-        "id" | "created_at" | "updated_at"
-      >[]
-    ) => {
+    async (ingredientsToCreate: NewRow<Ingredient>[]) => {
       if (!user || ingredientsToCreate.length === 0) {
         return;
       }

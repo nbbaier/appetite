@@ -77,3 +77,24 @@ it("offers a retry when the leftovers do not load", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Soup")).toBeTruthy();
 });
+
+it("adds a leftover once when the answer to the first try was lost", async () => {
+  const create = vi
+    .spyOn(leftoverService, "create")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(soup as never);
+  render(<Leftovers />);
+  await screen.findByText("Soup");
+  fireEvent.click(screen.getByRole("button", { name: "Add Leftover" }));
+  fireEvent.change(screen.getByLabelText("Leftover Name"), {
+    target: { value: "Curry" },
+  });
+  const form = screen.getByRole("form", { name: "Add leftover" });
+  fireEvent.submit(form);
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  fireEvent.submit(form);
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  const [first, retry] = create.mock.calls.map(([leftover]) => leftover.id);
+  expect(first).toBeTruthy();
+  expect(retry).toBe(first);
+});

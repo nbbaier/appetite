@@ -28,12 +28,14 @@ import { LoadError } from "../components/ui/load-error";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { usePantry } from "../contexts/PantryContext";
+import { useDraftIds } from "../hooks/useDraftIds";
 import { useRecipePicker } from "../hooks/useRecipePicker";
 import { useTableChanges } from "../hooks/useTableChanges";
 
 import {
   clearCache,
   getFromCache,
+  type PantryAttempt,
   setToCache,
   shoppingListService,
 } from "../lib/database";
@@ -95,6 +97,13 @@ export function Shopping() {
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [addingFromRecipe, setAddingFromRecipe] = useState(false);
   const [editingItem, setEditingItem] = useState<ShoppingListItem | null>(null);
+  const getListId = useDraftIds(showListForm);
+  const getItemId = useDraftIds(
+    showAddForm && !editingItem && selectedList?.id
+  );
+  const getRecipeItemId = useDraftIds(showRecipeModal);
+  // By shopping list item
+  const pantryAttemptsRef = useRef(new Map<string, PantryAttempt>());
   const [listsFailed, setListsFailed] = useState(false);
   const [itemsFailed, setItemsFailed] = useState(false);
   const [deleteListDialogOpen, setDeleteListDialogOpen] = useState(false);
@@ -265,12 +274,17 @@ export function Shopping() {
     }
     try {
       const newList = await shoppingListService.createList({
+        id: getListId(),
         user_id: user.id,
         name: listFormData.name,
         description: listFormData.description,
       });
       clearCache(`shoppingLists_${user.id}`);
-      setShoppingLists((previousLists) => [newList, ...previousLists]);
+      // A live update can have added it already.
+      setShoppingLists((previousLists) => [
+        newList,
+        ...previousLists.filter((list) => list.id !== newList.id),
+      ]);
       setSelectedList(newList);
       resetListForm();
     } catch (error) {
@@ -336,7 +350,7 @@ export function Shopping() {
       if (editingItem) {
         await shoppingListService.updateItem(editingItem.id, itemData);
       } else {
-        await shoppingListService.createItem(itemData);
+        await shoppingListService.createItem({ ...itemData, id: getItemId() });
       }
 
       await loadListItems();
@@ -368,7 +382,8 @@ export function Shopping() {
         item.name,
         item.quantity,
         item.unit,
-        item.category
+        item.category,
+        { attempts: pantryAttemptsRef.current, purchaseId: item.id }
       );
       applySavedIngredient(saved);
     } catch (error) {
@@ -413,7 +428,8 @@ export function Shopping() {
       await shoppingListService.createFromRecipe(
         selectedList.id,
         recipeId,
-        userIngredients
+        userIngredients,
+        getRecipeItemId
       );
       await loadListItems();
       setShowRecipeModal(false);
