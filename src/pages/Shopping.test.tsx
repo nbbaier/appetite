@@ -15,6 +15,7 @@ import {
 import { Shopping } from "./Shopping";
 
 const pantry = vi.hoisted(() => ({
+  applyDeletedIngredient: vi.fn(),
   applySavedIngredient: vi.fn(),
   hasLoaded: true,
   ingredients: [{ id: "i1", name: "Rice" }],
@@ -48,11 +49,14 @@ const listItem = {
   is_purchased: false,
 };
 const savedMilk = { id: "i2", name: "Milk" };
+const purchase = { added: 1, ingredientId: "i2" };
+const addedMilk = { ingredient: savedMilk, purchase };
 
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   clearCache();
+  localStorage.clear();
   Object.assign(pantry, { hasLoaded: true, loading: false });
   vi.spyOn(shoppingListService, "getAllLists").mockResolvedValue([
     list,
@@ -148,7 +152,7 @@ it("passes a purchase on to the pantry context", async () => {
     is_purchased: true,
   } as never);
   vi.spyOn(shoppingListService, "addToPantryFromShopping").mockResolvedValue(
-    savedMilk as never
+    addedMilk as never
   );
   render(<Shopping />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Milk" }));
@@ -230,7 +234,7 @@ it("keeps showing a list that was opened while a tick was saved", async () => {
     })
   );
   vi.spyOn(shoppingListService, "addToPantryFromShopping").mockResolvedValue(
-    savedMilk as never
+    addedMilk as never
   );
   await markMilkAsBought();
   fireEvent.click(screen.getByText("Party"));
@@ -270,6 +274,10 @@ it("saves quick ticks in order, and purchases one after another", async () => {
       return { ...item, is_purchased: isPurchased } as never;
     }
   );
+  vi.spyOn(ingredientService, "takeBackPurchase").mockResolvedValue({
+    kind: "deleted",
+    ingredientId: "i2",
+  });
   let running = 0;
   vi.spyOn(shoppingListService, "addToPantryFromShopping").mockImplementation(
     async (_userId, name) => {
@@ -278,7 +286,7 @@ it("saves quick ticks in order, and purchases one after another", async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       running -= 1;
       log.push(`pantry ${name}`);
-      return savedMilk as never;
+      return addedMilk as never;
     }
   );
   await markMilkAsBought();
@@ -388,4 +396,55 @@ it("adds an item once when the answer to the first try was lost", async () => {
   expect(first).toBeTruthy();
   expect(retry).toBe(first);
   expect(next).not.toBe(first);
+});
+
+const tickAndUntick = async (hoursBetween: number) => {
+  vi.spyOn(shoppingListService, "addToPantryFromShopping").mockResolvedValue(
+    addedMilk as never
+  );
+  let stored = listItem;
+  vi.mocked(shoppingListService.getListItems).mockImplementation(
+    async () => [stored] as never
+  );
+  const toggle = vi
+    .spyOn(shoppingListService, "togglePurchased")
+    .mockImplementation(async (_id, isPurchased) => {
+      stored = { ...listItem, is_purchased: isPurchased };
+      return stored as never;
+    });
+  await markMilkAsBought();
+  await waitFor(() => expect(pantry.applySavedIngredient).toHaveBeenCalled());
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + hoursBetween * 3_600_000);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Milk" }));
+  return toggle;
+};
+
+it("takes a purchase back when it is unticked", async () => {
+  const takeBack = vi
+    .spyOn(ingredientService, "takeBackPurchase")
+    .mockResolvedValue({ kind: "deleted", ingredientId: "i2" });
+  const toggle = await tickAndUntick(1);
+  await waitFor(() => expect(toggle).toHaveBeenLastCalledWith("s1", false));
+  expect(takeBack).toHaveBeenCalledExactlyOnceWith(purchase);
+  expect(pantry.applyDeletedIngredient).toHaveBeenCalledWith("i2");
+});
+
+it("leaves the pantry alone when a list is used again later", async () => {
+  const takeBack = vi.spyOn(ingredientService, "takeBackPurchase");
+  const toggle = await tickAndUntick(25);
+  await waitFor(() => expect(toggle).toHaveBeenLastCalledWith("s1", false));
+  expect(takeBack).not.toHaveBeenCalled();
+});
+
+it("keeps the tick when the purchase could not be taken back", async () => {
+  vi.spyOn(ingredientService, "takeBackPurchase").mockRejectedValue(
+    new Error("offline")
+  );
+  const toggle = await tickAndUntick(1);
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  expect(notify.mock.calls[0][0]).toBe("Could not update the item");
+  expect(toggle).toHaveBeenCalledExactlyOnceWith("s1", true);
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox");
+  await waitFor(() => expect(checkbox.checked).toBe(true));
 });

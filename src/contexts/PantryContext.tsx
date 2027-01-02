@@ -19,6 +19,7 @@ interface PantryContextType {
   addIngredient: (ingredient: NewRow<Ingredient>) => Promise<void>;
   addIngredients: (ingredients: NewRow<Ingredient>[]) => Promise<void>;
   /** Puts a row that was just written elsewhere (e.g. Shopping) into the list. */
+  applyDeletedIngredient: (id: string) => void;
   applySavedIngredient: (saved: Ingredient) => void;
   deleteIngredient: (id: string) => Promise<void>;
   /** False until a load succeeds, so an empty list is not mistaken for an empty pantry. */
@@ -265,19 +266,26 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, applySavedRows]
   );
 
-  const deleteIngredient = useCallback(
-    async (id: string) => {
-      if (!user) {
-        return;
-      }
-      await ingredientService.delete(id);
+  const applyDeletedIngredient = useCallback(
+    (id: string) => {
       deletedIdsRef.current.add(id);
       setIngredients((current) => current.filter((item) => item.id !== id));
       if (failedLoadRef.current > appliedLoadRef.current) {
         refreshIngredients();
       }
     },
-    [user, refreshIngredients]
+    [refreshIngredients]
+  );
+
+  const deleteIngredient = useCallback(
+    async (id: string) => {
+      if (!user) {
+        return;
+      }
+      await ingredientService.delete(id);
+      applyDeletedIngredient(id);
+    },
+    [user, applyDeletedIngredient]
   );
 
   useEffect(() => {
@@ -300,6 +308,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       loading,
       hasLoaded,
       loadIngredients,
+      applyDeletedIngredient,
       applySavedIngredient,
       addIngredient,
       addIngredients,
@@ -312,6 +321,7 @@ export const PantryProvider: React.FC<{ children: React.ReactNode }> = ({
       loading,
       hasLoaded,
       loadIngredients,
+      applyDeletedIngredient,
       applySavedIngredient,
       addIngredient,
       addIngredients,

@@ -238,17 +238,20 @@ describe("purchases whose answer was lost", () => {
       const outcome = outcomes.shift();
       if (outcome !== "not saved") {
         writes += 1;
-        pantry = [
-          stored({
-            ...pantry[0],
-            ...JSON.parse(String(init?.body)),
-            updated_at: `2026-12-31T00:00:0${writes}+00:00`,
-          }),
-        ];
+        pantry =
+          init?.method === "DELETE"
+            ? []
+            : [
+                stored({
+                  ...pantry[0],
+                  ...JSON.parse(String(init?.body)),
+                  updated_at: `2026-12-31T00:00:0${writes}+00:00`,
+                }),
+              ];
       }
       return outcome
         ? Promise.reject(new TypeError("Failed to fetch"))
-        : Promise.resolve(Response.json(pantry[0]));
+        : Promise.resolve(Response.json(pantry[0] ?? null));
     });
   });
 
@@ -259,9 +262,9 @@ describe("purchases whose answer was lost", () => {
     pantry = before;
     outcomes = ["answer lost"];
     await expect(buy("a", 2.2)).rejects.toBeTruthy();
-    expect((await buy("a", 2.2)).quantity).toBe(total);
+    expect((await buy("a", 2.2)).ingredient.quantity).toBe(total);
     // Marked as bought once more, on purpose
-    expect((await buy("a", 1)).quantity).toBeCloseTo(total + 1);
+    expect((await buy("a", 1)).ingredient.quantity).toBeCloseTo(total + 1);
   });
 
   it.each(["answer lost", "not saved"] as const)(
@@ -273,6 +276,72 @@ describe("purchases whose answer was lost", () => {
       await buy("b", 1);
       await buy("a", 1);
       expect(pantry[0].quantity).toBe(3);
+    }
+  );
+
+  const takeBack = ingredientService.takeBackPurchase.bind(ingredientService);
+  const use = (fields: object) => {
+    pantry = [
+      stored({
+        ...pantry[0],
+        updated_at: "2026-12-31T00:01:00+00:00",
+        ...fields,
+      }),
+    ];
+  };
+
+  it("can be taken back: what was there before stays", async () => {
+    pantry = [stored({ quantity: 1.1, unit: "g" })];
+    outcomes = ["answer lost"];
+    await expect(buy("a", 2.2)).rejects.toBeTruthy();
+    const { purchase } = await buy("a", 2.2);
+    expect(pantry[0]).toMatchObject({ quantity: 3.3, unit: "kg" });
+    await takeBack(purchase);
+    expect(pantry[0]).toMatchObject({ quantity: 1.1, unit: "g" });
+  });
+
+  it("can be taken back: an ingredient they added is removed", async () => {
+    pantry = [];
+    outcomes = [];
+    const { purchase } = await buy("a", 2);
+    expect((await takeBack(purchase)).kind).toBe("deleted");
+    expect(pantry).toEqual([]);
+    // It may be gone already
+    expect((await takeBack(purchase)).kind).toBe("deleted");
+  });
+
+  it.each([
+    ["some was used", 1, { quantity: 2 }, 0],
+    ["more was added", 1, { quantity: 9 }, 7],
+  ])("take back what is left: %s", async (_name, before, later, left) => {
+    pantry = [stored({ quantity: before })];
+    outcomes = [];
+    const { purchase } = await buy("a", 2);
+    use(later);
+    await takeBack(purchase);
+    expect(pantry[0].quantity).toBe(left);
+  });
+
+  it("leave the pantry alone when its unit has changed", async () => {
+    pantry = [stored({ quantity: 1 })];
+    outcomes = [];
+    const { purchase } = await buy("a", 2);
+    use({ quantity: 3000, unit: "g" });
+    expect((await takeBack(purchase)).kind).toBe("kept");
+    expect(pantry[0].quantity).toBe(3000);
+  });
+
+  it.each(["answer lost", "not saved"] as const)(
+    "are taken back once: %s",
+    async (outcome) => {
+      pantry = [stored({ quantity: 5 })];
+      outcomes = [];
+      const { purchase } = await buy("a", 2);
+      outcomes = [outcome];
+      await expect(takeBack(purchase)).rejects.toBeTruthy();
+      await takeBack(purchase);
+      await takeBack(purchase);
+      expect(pantry[0].quantity).toBe(5);
     }
   );
 });

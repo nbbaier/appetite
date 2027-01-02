@@ -72,14 +72,51 @@ export interface LimitedRows<T> {
 
 /** A purchase of which nobody knows yet whether the pantry has it. */
 export interface PantryAttempt {
+  added: number;
   id: string;
   /** The amount it would bring an ingredient to that was there already. */
   quantity?: number;
   /** The ingredient it was added to, once that is certain. */
   savedId?: string;
+  unitBefore?: string;
   /** When that ingredient had last changed before. */
   updatedAt?: string;
 }
+
+/** What a purchase did to the pantry, for taking it back. */
+export interface PantryPurchase {
+  added: number;
+  ingredientId: string;
+  isNewIngredient: boolean;
+  isTakenBack?: boolean;
+  /** Set while it is not known whether taking it back was saved. */
+  takeBackAttempt?: { quantity: number; updatedAt: string };
+  unit: string;
+  unitBefore: string;
+  /** When the purchase was saved. */
+  updatedAt: string;
+}
+
+export type TakeBackResult =
+  | { kind: "updated"; ingredient: Ingredient }
+  | { kind: "deleted"; ingredientId: string }
+  /** The amounts are in different units now, so nothing was changed. */
+  | { kind: "kept" };
+
+const toPurchase = (
+  saved: Ingredient,
+  { added, quantity, unitBefore }: PantryAttempt
+): PantryPurchase => ({
+  added,
+  ingredientId: saved.id,
+  isNewIngredient: quantity === undefined,
+  unit: saved.unit,
+  unitBefore: unitBefore ?? saved.unit,
+  updatedAt: saved.updated_at,
+});
+
+const toColumnPrecision = (quantity: number) =>
+  Math.round(quantity * 100) / 100;
 
 /**
  * Keeps a purchase from being counted twice. Pass the same `attempts` for every
@@ -373,7 +410,7 @@ export const ingredientService = {
     unit: string,
     category = "Other",
     { attempts, purchaseId }: PantryRetry = NO_RETRY()
-  ): Promise<Ingredient> {
+  ): Promise<{ ingredient: Ingredient; purchase: PantryPurchase }> {
     // First, check if an ingredient with similar name already exists
     const { data: existingIngredients, error: searchError } = await supabase
       .from("ingredients")
@@ -387,12 +424,14 @@ export const ingredientService = {
 
     // Before this purchase changes an amount that they are compared with
     settleAttempts(attempts, existingIngredients);
+    const earlier = attempts.get(purchaseId);
     const savedEarlier = existingIngredients?.find(
-      ({ id }: Ingredient) => id === attempts.get(purchaseId)?.savedId
+      ({ id }: Ingredient) => id === earlier?.savedId
     );
-    if (savedEarlier) {
+    if (earlier && savedEarlier) {
       attempts.delete(purchaseId);
-      return validateOrThrow(ingredientSchema, savedEarlier);
+      const ingredient = validateOrThrow(ingredientSchema, savedEarlier);
+      return { ingredient, purchase: toPurchase(ingredient, earlier) };
     }
 
     // Find exact or close match
@@ -405,24 +444,28 @@ export const ingredientService = {
 
     if (existingIngredient) {
       // Update existing ingredient quantity
-      // Rounded like the column
-      const newQuantity =
-        Math.round(((existingIngredient.quantity || 0) + quantity) * 100) / 100;
-      attempts.set(purchaseId, {
+      const newQuantity = toColumnPrecision(
+        (existingIngredient.quantity || 0) + quantity
+      );
+      const attempt: PantryAttempt = {
+        added: quantity,
         id: existingIngredient.id,
         quantity: newQuantity,
+        unitBefore: existingIngredient.unit ?? "",
         updatedAt: existingIngredient.updated_at,
-      });
+      };
+      attempts.set(purchaseId, attempt);
       const updated = await this.update(existingIngredient.id, {
         quantity: newQuantity,
         unit: unit || existingIngredient.unit, // Keep existing unit if new one is empty
       });
       attempts.delete(purchaseId);
-      return updated;
+      return { ingredient: updated, purchase: toPurchase(updated, attempt) };
     }
     // Create new ingredient
     const newId = crypto.randomUUID();
-    attempts.set(purchaseId, { id: newId });
+    const attempt: PantryAttempt = { added: quantity, id: newId };
+    attempts.set(purchaseId, attempt);
     const created = await this.create({
       id: newId,
       user_id: userId,
@@ -433,7 +476,61 @@ export const ingredientService = {
       notes: "Added from shopping list",
     });
     attempts.delete(purchaseId);
-    return created;
+    return { ingredient: created, purchase: toPurchase(created, attempt) };
+  },
+
+  /**
+   * Takes what a purchase added out of the pantry again, or what is left of it.
+   * Marks that in `purchase`, so that trying again after a failure does not
+   * take it out twice.
+   */
+  async takeBackPurchase(purchase: PantryPurchase): Promise<TakeBackResult> {
+    const { added, ingredientId, isNewIngredient, unit, unitBefore } = purchase;
+    const { data, error } = await supabase
+      .from("ingredients")
+      .select("*")
+      .eq("id", ingredientId)
+      .maybeSingle();
+
+    if (error) {
+      throw error;
+    }
+    if (!data) {
+      purchase.isTakenBack = true;
+      return { kind: "deleted", ingredientId };
+    }
+
+    const row = validateOrThrow(ingredientSchema, data);
+    const { takeBackAttempt } = purchase;
+    if (
+      purchase.isTakenBack ||
+      (takeBackAttempt &&
+        row.quantity === takeBackAttempt.quantity &&
+        row.updated_at !== takeBackAttempt.updatedAt)
+    ) {
+      purchase.isTakenBack = true;
+      return { kind: "updated", ingredient: row };
+    }
+    const isUnchanged = row.updated_at === purchase.updatedAt;
+    const mixesUnits = unitBefore !== "" && unitBefore !== unit;
+    if (row.unit !== unit || (mixesUnits && !isUnchanged)) {
+      return { kind: "kept" };
+    }
+
+    const quantity = Math.max(0, toColumnPrecision(row.quantity - added));
+    if (isNewIngredient && quantity === 0) {
+      await this.delete(ingredientId);
+      purchase.isTakenBack = true;
+      return { kind: "deleted", ingredientId };
+    }
+
+    purchase.takeBackAttempt = { quantity, updatedAt: row.updated_at };
+    const ingredient = await this.update(ingredientId, {
+      quantity,
+      unit: isUnchanged ? unitBefore : unit,
+    });
+    purchase.isTakenBack = true;
+    return { kind: "updated", ingredient };
   },
 
   async getLowStockItems(
@@ -995,7 +1092,7 @@ export const shoppingListService = {
     unit: string,
     category = "Other",
     retry?: PantryRetry
-  ): Promise<Ingredient> {
+  ): Promise<{ ingredient: Ingredient; purchase: PantryPurchase }> {
     return await ingredientService.addOrUpdateFromShopping(
       userId,
       itemName,
