@@ -88,7 +88,26 @@ export function Shopping() {
   const { notify } = useNotification();
   const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
   const [selectedList, setSelectedList] = useState<ShoppingList | null>(null);
-  const [listItems, setListItems] = useState<ShoppingListItem[]>([]);
+  const [savedItems, setListItems] = useState<ShoppingListItem[]>([]);
+  const [unsavedTicks, setUnsavedTicks] = useState<
+    ReadonlyMap<string, { isPurchased: boolean }>
+  >(new Map());
+  const listItems = useMemo(
+    () =>
+      savedItems.map((item) => {
+        const tick = unsavedTicks.get(item.id);
+        return tick ? { ...item, is_purchased: tick.isPurchased } : item;
+      }),
+    [savedItems, unsavedTicks]
+  );
+  // By item, the last of its ticks that is being saved
+  const savingTicksRef = useRef(new Map<string, Promise<void>>());
+  const pantryQueueRef = useRef(Promise.resolve());
+  // Goes up with every load and every tick. An answer from before the last of
+  // them is for another list, or misses a tick, and is not used.
+  const loadIdRef = useRef(0);
+  // For after a wait, in which the user may have opened another list
+  const loadListItemsRef = useRef<() => Promise<void>>(async () => undefined);
   const { ingredients: userIngredients, applySavedIngredient } = usePantry();
   const recipePicker = useRecipePicker();
   const [loading, setLoading] = useState(true);
@@ -163,16 +182,24 @@ export function Shopping() {
   };
 
   const loadListItems = useCallback(async () => {
+    loadIdRef.current += 1;
+    const loadId = loadIdRef.current;
     if (!selectedList) {
       return;
     }
 
     try {
       const items = await shoppingListService.getListItems(selectedList.id);
+      if (loadId !== loadIdRef.current) {
+        return;
+      }
       setListItems(items);
       setItemsFailed(false);
     } catch (error) {
       console.error("Error loading shopping list items:", error);
+      if (loadId !== loadIdRef.current) {
+        return;
+      }
       setItemsFailed(true);
       // Do not show another list's items under this one.
       setListItems((items) =>
@@ -180,6 +207,10 @@ export function Shopping() {
       );
     }
   }, [selectedList]);
+
+  useEffect(() => {
+    loadListItemsRef.current = loadListItems;
+  }, [loadListItems]);
 
   useEffect(() => {
     if (user) {
@@ -375,6 +406,11 @@ export function Shopping() {
     }
   };
 
+  const showSavedItem = (saved: ShoppingListItem) =>
+    setListItems((items) =>
+      items.map((item) => (item.id === saved.id ? saved : item))
+    );
+
   const addPurchaseToPantry = async (
     userId: string,
     item: ShoppingListItem
@@ -392,7 +428,9 @@ export function Shopping() {
     } catch (error) {
       // Take the mark off again, so that marking it once more adds it.
       try {
-        await shoppingListService.togglePurchased(item.id, false);
+        showSavedItem(
+          await shoppingListService.togglePurchased(item.id, false)
+        );
         showSaveError(`Could not add ${item.name} to your pantry`, error);
       } catch {
         showSaveError(
@@ -403,21 +441,51 @@ export function Shopping() {
     }
   };
 
-  const togglePurchased = async (itemId: string, isPurchased: boolean) => {
-    try {
-      const updatedItem = await shoppingListService.togglePurchased(
-        itemId,
-        !isPurchased
+  const saveTick = async (itemId: string, isPurchased: boolean) => {
+    const saved = await shoppingListService.togglePurchased(
+      itemId,
+      isPurchased
+    );
+    showSavedItem(saved);
+    if (isPurchased && user) {
+      // One after another: two purchases can add to the same ingredient, and
+      // each has to start from the amount that the one before it left.
+      const adding = pantryQueueRef.current.then(() =>
+        addPurchaseToPantry(user.id, saved)
       );
+      pantryQueueRef.current = adding;
+      await adding;
+    }
+  };
 
-      // If item was just marked as purchased, add it to pantry
-      if (!isPurchased && user) {
-        await addPurchaseToPantry(user.id, updatedItem);
+  // Shows the tick at once and saves it after that.
+  const togglePurchased = async (itemId: string, wasPurchased: boolean) => {
+    const isPurchased = !wasPurchased;
+    const tick = { isPurchased };
+    loadIdRef.current += 1;
+    setUnsavedTicks((ticks) => new Map(ticks).set(itemId, tick));
+    // An item that is ticked and unticked quickly is saved in that order.
+    const before = savingTicksRef.current.get(itemId) ?? Promise.resolve();
+    const saving = before.then(() => saveTick(itemId, isPurchased));
+    const settled = saving.catch((error) =>
+      showSaveError("Could not update the item", error)
+    );
+    savingTicksRef.current.set(itemId, settled);
+    await settled;
+    if (savingTicksRef.current.get(itemId) === settled) {
+      savingTicksRef.current.delete(itemId);
+    }
+    // Unless the user has ticked it again
+    setUnsavedTicks((ticks) => {
+      if (ticks.get(itemId) !== tick) {
+        return ticks;
       }
-
-      await loadListItems();
-    } catch (error) {
-      showSaveError("Could not update the item", error);
+      const others = new Map(ticks);
+      others.delete(itemId);
+      return others;
+    });
+    if (savingTicksRef.current.size === 0) {
+      await loadListItemsRef.current();
     }
   };
 
