@@ -194,6 +194,19 @@ function loadAllRows<Row extends { created_at: string; id: string }>(
   }, onFirstPage);
 }
 
+/**
+ * The app models an empty column as undefined, which a request leaves out: the
+ * column would keep its old value. Returns null for the columns of `row` that
+ * are given as undefined, to empty them.
+ */
+function emptied(row: object, columns: string[]): Record<string, null> {
+  const values = new Map(Object.entries(row));
+  const empty = columns.filter(
+    (column) => values.has(column) && values.get(column) === undefined
+  );
+  return Object.fromEntries(empty.map((column) => [column, null]));
+}
+
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
 const _currentLoads = new Map<string, symbol>();
@@ -262,7 +275,10 @@ export const ingredientService = {
 
     const { data, error } = await supabase
       .from("ingredients")
-      .upsert(validatedInput)
+      .upsert({
+        ...validatedInput,
+        ...emptied(ingredient, ["expiration_date"]),
+      })
       .select()
       .single();
 
@@ -306,7 +322,7 @@ export const ingredientService = {
 
     const { data, error } = await supabase
       .from("ingredients")
-      .update(validatedUpdates)
+      .update({ ...validatedUpdates, ...emptied(updates, ["expiration_date"]) })
       .eq("id", id)
       .select()
       .single();
@@ -1022,7 +1038,10 @@ export const leftoverService = {
 
     const { data, error } = await supabase
       .from("leftovers")
-      .upsert(validatedInput)
+      .upsert({
+        ...validatedInput,
+        ...emptied(leftover, ["expiration_date", "source_recipe_id"]),
+      })
       .select()
       .single();
 
@@ -1040,7 +1059,10 @@ export const leftoverService = {
 
     const { data, error } = await supabase
       .from("leftovers")
-      .update(validatedUpdates)
+      .update({
+        ...validatedUpdates,
+        ...emptied(updates, ["expiration_date", "source_recipe_id"]),
+      })
       .eq("id", id)
       .select()
       .single();

@@ -3,6 +3,7 @@ import {
   clearCache,
   getFromCache,
   ingredientService,
+  leftoverService,
   type PantryRetry,
   recipeService,
   startCacheLoad,
@@ -72,6 +73,45 @@ it("loads a list that is longer than one request may return", async () => {
 
   expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(rows.map(({ id }) => id)).toEqual(stored.map(({ id }) => id));
+});
+
+describe("emptying a field", () => {
+  const ID = "22222222-2222-4222-8222-222222222222";
+  const getSentRow = () =>
+    JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as object;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          ...rice,
+          id: ID,
+          created_at: TIMESTAMP,
+          updated_at: TIMESTAMP,
+        })
+      )
+    );
+  });
+
+  it("removes the saved value", async () => {
+    await ingredientService.update(ID, { expiration_date: undefined });
+    expect(getSentRow()).toEqual({ expiration_date: null });
+    fetchMock.mockClear();
+    await leftoverService.update(ID, {
+      expiration_date: undefined,
+      source_recipe_id: undefined,
+    });
+    expect(getSentRow()).toEqual({
+      expiration_date: null,
+      source_recipe_id: null,
+    });
+  });
+
+  it("leaves the fields alone that are not mentioned", async () => {
+    await ingredientService.update(ID, { quantity: 3 });
+    expect(getSentRow()).toEqual({ quantity: 3 });
+  });
 });
 
 describe("ingredientService.createMany", () => {

@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ExpirationMonitor } from "../components/alerts/ExpirationMonitor";
@@ -89,7 +89,8 @@ const ingredientSchema = z.object({
   expiration_date: z.string().optional(),
   notes: z.string().optional(),
   low_stock_threshold: z.preprocess(
-    (val) => (val === "" ? undefined : Number(val)),
+    (val) =>
+      val === "" || val === null || val === undefined ? undefined : Number(val),
     z.number().min(0, "Threshold must be positive").optional()
   ),
 });
@@ -184,7 +185,6 @@ export function Pantry() {
     reset,
     setValue,
     control,
-    getValues,
     formState: { isSubmitting: isSaving },
   } = useForm<IngredientFormInput, unknown, IngredientFormData>({
     resolver: zodResolver(ingredientSchema),
@@ -198,6 +198,7 @@ export function Pantry() {
       low_stock_threshold: undefined,
     },
   });
+  const formUnit = useWatch({ control, name: "unit" });
   const { settings } = useSettings();
   const defaultInventoryThreshold = settings?.inventory_threshold ?? 1;
   const debouncedSetSearchTerm = useRef(
@@ -248,6 +249,9 @@ export function Pantry() {
           user_id: user.id,
           ...data,
           expiration_date: data.expiration_date || undefined,
+          // As the form says
+          low_stock_threshold:
+            data.low_stock_threshold ?? getDefaultThreshold(data.unit),
         };
         if (editingIngredient) {
           await updateIngredient(editingIngredient.id, ingredientData);
@@ -783,7 +787,7 @@ export function Pantry() {
                     step="0.1"
                     type="number"
                     {...register("low_stock_threshold")}
-                    placeholder={`Default: ${getDefaultThreshold(getValues("unit"))} ${getValues("unit")}`}
+                    placeholder={`Default: ${getDefaultThreshold(formUnit)} ${formUnit}`}
                   />
                   <p className="mt-1 text-secondary-600 text-xs">
                     Alert when quantity falls below this amount. Leave empty for
