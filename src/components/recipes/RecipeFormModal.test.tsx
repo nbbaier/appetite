@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RecipeFormModal } from "./RecipeFormModal";
 
@@ -112,6 +118,119 @@ it("keeps the focus on a step while it is moved", () => {
   expect(document.activeElement?.getAttribute("aria-label")).toBe(
     "Move step 1 down"
   );
+});
+
+const MOUSE = { button: 0, pointerId: 1, pointerType: "mouse" };
+const FINGER = { pointerId: 1, pointerType: "touch" };
+
+// jsdom has no layout. The steps get these heights, with a gap of 10px.
+function layOutSteps(heights = [100, 100, 100]) {
+  const steps = screen
+    .getAllByLabelText(/^Step \d+$/)
+    .map((step) => step.closest("li"));
+  let nextTop = 0;
+  for (const [index, step] of steps.entries()) {
+    const rect = new DOMRect(0, nextTop, 300, heights[index]);
+    nextTop = rect.bottom + 10;
+    if (step) {
+      step.getBoundingClientRect = () => rect;
+    }
+  }
+  const handles = document.querySelectorAll<HTMLElement>("[data-drag-handle]");
+  for (const handle of handles) {
+    handle.setPointerCapture = vi.fn();
+  }
+  return handles;
+}
+
+it("moves and saves a step that is dragged past others", async () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  typeRequired();
+  addSteps("One", "Two", "Three");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { ...MOUSE, clientY: 50 });
+  fireEvent.pointerMove(handle, { pointerId: 1, clientY: 280 });
+  expect(stepValues()).toEqual(["One", "Two", "Three"]);
+  fireEvent.pointerUp(handle, { pointerId: 1, clientY: 280 });
+  expect(stepValues()).toEqual(["Two", "Three", "One"]);
+  expect(screen.getByText("Step moved to position 3 of 3")).toBeTruthy();
+  press("Add");
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.lastCall?.[0].instructions).toEqual([
+    { instruction: "Two" },
+    { instruction: "Three" },
+    { instruction: "One" },
+  ]);
+});
+
+it("moves a tall step above a short one", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Tall", "Three");
+  const handle = layOutSteps([100, 400, 100])[1];
+  fireEvent.pointerDown(handle, { ...MOUSE, clientY: 480 });
+  fireEvent.pointerUp(handle, { pointerId: 1, clientY: 400 });
+  expect(stepValues()).toEqual(["Tall", "One", "Three"]);
+});
+
+it("leaves the order alone after a short drag", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { ...MOUSE, clientY: 50 });
+  fireEvent.pointerUp(handle, { pointerId: 1, clientY: 90 });
+  expect(stepValues()).toEqual(["One", "Two"]);
+});
+
+it("ends only the drag on Escape", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  const handle = layOutSteps()[0];
+  fireEvent.pointerDown(handle, { ...MOUSE, clientY: 50 });
+  pressEscape();
+  fireEvent.pointerUp(handle, { pointerId: 1, clientY: 200 });
+  expect(stepValues()).toEqual(["One", "Two"]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("moves a step that is held with a finger", () => {
+  vi.useFakeTimers();
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  layOutSteps();
+  const step = field("Step 1").closest("li") as HTMLElement;
+  fireEvent.pointerDown(step, { ...FINGER, clientY: 50 });
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.pointerUp(step, { ...FINGER, clientY: 200 });
+  vi.useRealTimers();
+  expect(stepValues()).toEqual(["Two", "One"]);
+});
+
+it("does not move a step when the finger scrolls", () => {
+  vi.useFakeTimers();
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  layOutSteps();
+  const step = field("Step 1").closest("li") as HTMLElement;
+  fireEvent.pointerDown(step, { ...FINGER, clientY: 50 });
+  fireEvent.pointerMove(step, { ...FINGER, clientY: 70 });
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.pointerUp(step, { ...FINGER, clientY: 200 });
+  vi.useRealTimers();
+  expect(stepValues()).toEqual(["One", "Two"]);
+});
+
+it("edits a step that is tapped next to its text", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One", "Two");
+  fireEvent.click(field("Step 1").closest("li") as HTMLElement);
+  expect(document.activeElement).toBe(field("Step 1"));
+});
+
+it("offers no handle for a single step", () => {
+  render(<RecipeFormModal onClose={onClose} onSave={onSave} />);
+  addSteps("One");
+  expect(document.querySelector("[data-drag-handle]")).toBeNull();
 });
 
 it("adds an ingredient on Enter instead of saving", async () => {
