@@ -116,6 +116,12 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     const getChanges = () =>
       changesDuringLoadsRef.current.filter((change) => change.loadId >= loadId);
     let isIncomplete = false;
+    let hasFailed = false;
+    const loadingBookmarks = user
+      ? bookmarkService.getUserBookmarks(user.id)
+      : Promise.resolve([]);
+    // Reported below, where it is awaited, unless the recipes fail first.
+    loadingBookmarks.catch(() => undefined);
     try {
       // Only show public (user_id is null) or current user's recipes
       const show = (data: Recipe[]) => {
@@ -128,13 +134,27 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
         setHasLoaded(true);
         return filtered;
       };
-      const data = await recipeService.getAll((newest) => {
+      const showBookmarks = (bookmarks: string[]) =>
+        setBookmarkedRecipes(
+          getChanges().reduce((ids, change) => change.bookmarks(ids), bookmarks)
+        );
+      const showFirstPage = async (newest: Recipe[]) => {
+        // With the bookmarks: their buttons would do the wrong thing without.
+        const bookmarks = await loadingBookmarks;
         // Do not wait for the rest, unless a complete list is on screen.
-        if (appliedLoadRef.current === 0 && loadId === latestLoadRef.current) {
+        if (
+          !hasFailed &&
+          appliedLoadRef.current === 0 &&
+          loadId === latestLoadRef.current
+        ) {
           isIncomplete = true;
           show(newest);
+          showBookmarks(bookmarks);
           setLoading(false);
         }
+      };
+      const data = await recipeService.getAll((newest) => {
+        showFirstPage(newest).catch(() => undefined);
       });
       if (loadId < appliedLoadRef.current) {
         return null;
@@ -142,22 +162,14 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       appliedLoadRef.current = loadId;
       isIncomplete = false;
       const filtered = show(data);
-      if (user) {
-        const bookmarks = await bookmarkService.getUserBookmarks(user.id);
-        if (loadId === appliedLoadRef.current) {
-          setBookmarkedRecipes(
-            getChanges().reduce(
-              (ids, change) => change.bookmarks(ids),
-              bookmarks
-            )
-          );
-        }
-      } else {
-        setBookmarkedRecipes([]);
+      const allBookmarks = await loadingBookmarks;
+      if (loadId === appliedLoadRef.current) {
+        showBookmarks(allBookmarks);
       }
       lastLoadFailedRef.current = false;
       return filtered;
     } catch (error) {
+      hasFailed = true;
       console.error("Error loading recipes:", error);
       // An older load that fails after a newer one succeeded does not matter.
       if (loadId >= appliedLoadRef.current) {

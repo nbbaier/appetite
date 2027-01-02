@@ -258,11 +258,16 @@ it("keeps a loaded list when a refresh fails", async () => {
 });
 
 it("shows the newest recipes while the rest of a long list loads", async () => {
+  const bookmarks = deferred<string[]>();
+  getUserBookmarks.mockReturnValueOnce(bookmarks.promise);
   const { result } = renderRecipes();
-  const showNewest = getAll.mock.calls[0][0];
-  act(() => showNewest?.([newest]));
+  await act(async () => getAll.mock.calls[0][0]?.([newest]));
+  // Without its bookmarks the list would offer to add one that is there.
+  expect(result.current.loading).toBe(true);
+  await act(async () => bookmarks.resolve([newest.id]));
   expect(result.current).toMatchObject({
     recipes: [newest],
+    bookmarkedRecipes: [newest.id],
     loading: false,
     hasLoaded: true,
   });
@@ -273,14 +278,14 @@ it("shows the newest recipes while the rest of a long list loads", async () => {
   act(() => {
     result.current.loadRecipes();
   });
-  act(() => getAll.mock.calls[1][0]?.([newest]));
+  await act(async () => getAll.mock.calls[1][0]?.([newest]));
   expect(result.current.recipes).toEqual([newest, oldest]);
 });
 
 it("does not pass off a part of the list as all of it", async () => {
   vi.spyOn(console, "error").mockReturnValue(undefined);
   const { result } = renderRecipes();
-  act(() => getAll.mock.calls[0][0]?.([newest]));
+  await act(async () => getAll.mock.calls[0][0]?.([newest]));
   await act(async () => downloads[0].reject(new Error("offline")));
   expect(result.current.recipes).toEqual([newest]);
   expect(result.current.hasLoaded).toBe(false);
