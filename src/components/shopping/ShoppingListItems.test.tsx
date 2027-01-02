@@ -105,6 +105,7 @@ describe("a ticked item", () => {
 
     tick("Eggs");
     expect(screen.getByRole("checkbox", { name: "Eggs" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Edit Eggs" })).toBeDisabled();
     act(() => vi.advanceTimersByTime(800));
     tick("Flour");
     act(() => vi.advanceTimersByTime(800));

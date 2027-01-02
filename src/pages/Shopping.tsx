@@ -377,14 +377,18 @@ export function Shopping() {
         quantity: Number.parseFloat(itemFormData.quantity) || 1,
         unit: itemFormData.unit,
         category: itemFormData.category,
-        is_purchased: false,
         notes: itemFormData.notes,
       };
 
       if (editingItem) {
+        // Leaves the tick alone: it may have been set since the form opened.
         await shoppingListService.updateItem(editingItem.id, itemData);
       } else {
-        await shoppingListService.createItem({ ...itemData, id: getItemId() });
+        await shoppingListService.createItem({
+          ...itemData,
+          id: getItemId(),
+          is_purchased: false,
+        });
       }
 
       await loadListItems();

@@ -244,6 +244,17 @@ it("keeps showing a list that was opened while a tick was saved", async () => {
   expect(screen.queryByText("Milk")).toBeNull();
 });
 
+it("leaves the tick alone when an edit is saved", async () => {
+  const updateItem = vi
+    .spyOn(shoppingListService, "updateItem")
+    .mockResolvedValue(listItem as never);
+  render(<Shopping />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Milk" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update Item" }));
+  await waitFor(() => expect(updateItem).toHaveBeenCalledOnce());
+  expect(updateItem.mock.calls[0][1]).not.toHaveProperty("is_purchased");
+});
+
 it("saves quick ticks in order, and purchases one after another", async () => {
   const eggs = { ...listItem, id: "s2", name: "Eggs" };
   vi.mocked(shoppingListService.getListItems).mockResolvedValue([

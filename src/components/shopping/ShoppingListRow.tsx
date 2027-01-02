@@ -106,7 +106,8 @@ export function ShoppingListRow({
               </Badge>
               <button
                 aria-label={`Edit ${item.name}`}
-                className="rounded p-1.5 text-secondary-400 hover:text-secondary-600"
+                className="rounded p-1.5 text-secondary-400 hover:text-secondary-600 disabled:pointer-events-none disabled:opacity-40"
+                disabled={isChecked}
                 onClick={() => onEdit(item)}
                 type="button"
               >
