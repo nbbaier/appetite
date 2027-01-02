@@ -256,3 +256,32 @@ it("keeps a loaded list when a refresh fails", async () => {
   expect(result.current).toMatchObject({ hasLoaded: true, recipes: [oldest] });
   consoleError.mockRestore();
 });
+
+it("shows the newest recipes while the rest of a long list loads", async () => {
+  const { result } = renderRecipes();
+  const showNewest = getAll.mock.calls[0][0];
+  act(() => showNewest?.([newest]));
+  expect(result.current).toMatchObject({
+    recipes: [newest],
+    loading: false,
+    hasLoaded: true,
+  });
+  await act(async () => downloads[0].resolve([newest, oldest]));
+  expect(result.current.recipes).toEqual([newest, oldest]);
+
+  // A reload must not shorten the list that is on screen.
+  act(() => {
+    result.current.loadRecipes();
+  });
+  act(() => getAll.mock.calls[1][0]?.([newest]));
+  expect(result.current.recipes).toEqual([newest, oldest]);
+});
+
+it("does not pass off a part of the list as all of it", async () => {
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  const { result } = renderRecipes();
+  act(() => getAll.mock.calls[0][0]?.([newest]));
+  await act(async () => downloads[0].reject(new Error("offline")));
+  expect(result.current.recipes).toEqual([newest]);
+  expect(result.current.hasLoaded).toBe(false);
+});

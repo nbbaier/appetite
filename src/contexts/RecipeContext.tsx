@@ -115,20 +115,33 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
     // This load may have read the tables before these changes were saved.
     const getChanges = () =>
       changesDuringLoadsRef.current.filter((change) => change.loadId >= loadId);
+    let isIncomplete = false;
     try {
-      const data = await recipeService.getAll();
+      // Only show public (user_id is null) or current user's recipes
+      const show = (data: Recipe[]) => {
+        const filtered = data.filter(
+          (r) => r.user_id === null || (user && r.user_id === user.id)
+        );
+        setRecipes(
+          getChanges().reduce((list, change) => change.recipes(list), filtered)
+        );
+        setHasLoaded(true);
+        return filtered;
+      };
+      const data = await recipeService.getAll((newest) => {
+        // Do not wait for the rest, unless a complete list is on screen.
+        if (appliedLoadRef.current === 0 && loadId === latestLoadRef.current) {
+          isIncomplete = true;
+          show(newest);
+          setLoading(false);
+        }
+      });
       if (loadId < appliedLoadRef.current) {
         return null;
       }
       appliedLoadRef.current = loadId;
-      // Only show public (user_id is null) or current user's recipes
-      const filtered = data.filter(
-        (r) => r.user_id === null || (user && r.user_id === user.id)
-      );
-      setRecipes(
-        getChanges().reduce((list, change) => change.recipes(list), filtered)
-      );
-      setHasLoaded(true);
+      isIncomplete = false;
+      const filtered = show(data);
       if (user) {
         const bookmarks = await bookmarkService.getUserBookmarks(user.id);
         if (loadId === appliedLoadRef.current) {
@@ -149,6 +162,9 @@ export const RecipeProvider: React.FC<{ children: React.ReactNode }> = ({
       // An older load that fails after a newer one succeeded does not matter.
       if (loadId >= appliedLoadRef.current) {
         lastLoadFailedRef.current = true;
+        if (isIncomplete) {
+          setHasLoaded(false);
+        }
       }
       return null;
     } finally {

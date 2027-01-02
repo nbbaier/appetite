@@ -86,6 +86,68 @@ const savedRecipeSchema = z.object({
   instructions: z.array(recipeInstructionSchema),
 });
 
+// The most rows the API returns for one request
+const PAGE_SIZE = 1000;
+
+/**
+ * Loads every row of a query, however many requests that takes. Without this, a
+ * long list is cut off without an error. Each page starts after the last row of
+ * the one before, not at a position, so that rows which are added or deleted
+ * meanwhile cannot shift the others.
+ */
+async function loadAllPages<Row>(
+  loadPage: (
+    last: Row | undefined
+  ) => PromiseLike<{ data: Row[] | null; error: unknown }>,
+  onFirstPage?: (rows: Row[]) => void
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  while (true) {
+    // biome-ignore lint/performance/noAwaitInLoops: see above
+    const { data, error } = await loadPage(rows.at(-1));
+    if (error) {
+      throw error;
+    }
+    const page = data ?? [];
+    const isFirst = rows.length === 0;
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) {
+      return rows;
+    }
+    if (isFirst) {
+      onFirstPage?.(page);
+    }
+  }
+}
+
+/**
+ * Every row of a table that matches the filter, newest first. Calls onFirstPage
+ * if there are more rows than fit in one request.
+ */
+function loadAllRows<Row extends { created_at: string; id: string }>(
+  table: string,
+  filter?: { column: string; value: string },
+  onFirstPage?: (rows: Row[]) => void
+): Promise<Row[]> {
+  return loadAllPages<Row>((last) => {
+    let query = supabase.from(table).select("*");
+    if (filter) {
+      query = query.eq(filter.column, filter.value);
+    }
+    if (last) {
+      // Rows that were added in one go have the same time.
+      const time = `"${last.created_at}"`;
+      query = query.or(
+        `created_at.lt.${time},and(created_at.eq.${time},id.lt.${last.id})`
+      );
+    }
+    return query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(PAGE_SIZE);
+  }, onFirstPage);
+}
+
 // In-memory cache utility
 const _cache: Record<string, unknown> = {};
 const _currentLoads = new Map<string, symbol>();
@@ -139,18 +201,13 @@ export const ingredientService = {
   },
 
   async getAll(userId: string): Promise<Ingredient[]> {
-    const { data, error } = await supabase
-      .from("ingredients")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw error;
-    }
+    const data = await loadAllRows("ingredients", {
+      column: "user_id",
+      value: userId,
+    });
 
     // Validate all returned ingredients
-    return validateArrayOrThrow(ingredientSchema, data || []);
+    return validateArrayOrThrow(ingredientSchema, data);
   },
 
   async create(
@@ -382,18 +439,14 @@ export const recipeService = {
     return validateOrThrow(countSchema, count);
   },
 
-  async getAll(): Promise<Recipe[]> {
-    const { data, error } = await supabase
-      .from("recipes")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw error;
-    }
+  // Calls onFirstPage with the newest recipes if loading all takes longer
+  async getAll(onFirstPage?: (newest: Recipe[]) => void): Promise<Recipe[]> {
+    const data = await loadAllRows("recipes", undefined, (rows) =>
+      onFirstPage?.(validateArrayOrThrow(recipeSchema, rows))
+    );
 
     // Validate all returned recipes
-    return validateArrayOrThrow(recipeSchema, data || []);
+    return validateArrayOrThrow(recipeSchema, data);
   },
 
   async getById(id: string): Promise<Recipe | null> {
@@ -605,15 +658,19 @@ export const recipeService = {
 // Bookmark operations
 export const bookmarkService = {
   async getUserBookmarks(userId: string): Promise<string[]> {
-    const { data, error } = await supabase
-      .from("user_bookmarks")
-      .select("recipe_id")
-      .eq("user_id", userId);
-
-    if (error) {
-      throw error;
-    }
-    return data?.map((b: { recipe_id: string }) => b.recipe_id) || [];
+    const bookmarks = await loadAllPages<{
+      id: string;
+      recipe_id: string;
+    }>((last) => {
+      const query = supabase
+        .from("user_bookmarks")
+        .select("id, recipe_id")
+        .eq("user_id", userId);
+      return (last ? query.gt("id", last.id) : query)
+        .order("id")
+        .limit(PAGE_SIZE);
+    });
+    return bookmarks.map((bookmark) => bookmark.recipe_id);
   },
 
   async addBookmark(userId: string, recipeId: string): Promise<boolean> {
@@ -647,21 +704,13 @@ export const bookmarkService = {
 // Shopping List operations
 export const shoppingListService = {
   async getAllLists(userId: string): Promise<ShoppingList[]> {
-    const { data, error } = await supabase
-      .from("shopping_lists")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw error;
-    }
+    const data = await loadAllRows("shopping_lists", {
+      column: "user_id",
+      value: userId,
+    });
 
     // Validate all returned shopping lists
-    return validateArrayOrThrow(
-      shoppingListSchema,
-      data || []
-    ) as ShoppingList[];
+    return validateArrayOrThrow(shoppingListSchema, data) as ShoppingList[];
   },
 
   async createList(
@@ -718,18 +767,13 @@ export const shoppingListService = {
   },
 
   async getListItems(listId: string): Promise<ShoppingListItem[]> {
-    const { data, error } = await supabase
-      .from("shopping_list_items")
-      .select("*")
-      .eq("shopping_list_id", listId)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw error;
-    }
+    const data = await loadAllRows("shopping_list_items", {
+      column: "shopping_list_id",
+      value: listId,
+    });
 
     // Validate all returned shopping list items
-    return validateArrayOrThrow(shoppingListItemSchema, data || []);
+    return validateArrayOrThrow(shoppingListItemSchema, data);
   },
 
   async createItem(
@@ -896,18 +940,13 @@ export const leftoverService = {
   },
 
   async getAll(userId: string): Promise<Leftover[]> {
-    const { data, error } = await supabase
-      .from("leftovers")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw error;
-    }
+    const data = await loadAllRows("leftovers", {
+      column: "user_id",
+      value: userId,
+    });
 
     // Validate all returned leftovers
-    return validateArrayOrThrow(leftoverSchema, data || []);
+    return validateArrayOrThrow(leftoverSchema, data);
   },
 
   async create(

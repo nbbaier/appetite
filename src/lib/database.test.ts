@@ -119,3 +119,44 @@ describe("recipeService.delete", () => {
     expect(await recipeService.delete(USER_ID)).toBe(expected);
   });
 });
+
+it("loads a list that is longer than one request may return", async () => {
+  const PAGE_SIZE = 1000;
+  const SAME_TIME = 7;
+  // Newest first. Some rows share a time, as after a bulk insert.
+  const stored = Array.from({ length: 2 * PAGE_SIZE + 5 }, (_, index) => ({
+    ...rice,
+    notes: "",
+    expiration_date: null,
+    low_stock_threshold: 1,
+    id: `22222222-2222-4222-8222-${String(999_999 - index)}000000`,
+    created_at: new Date(
+      Date.UTC(2026, 0, 1) - Math.floor(index / SAME_TIME) * 1000
+    ).toISOString(),
+    updated_at: TIMESTAMP,
+  }));
+  const NEXT_PAGE =
+    /^\(created_at\.lt\."(?<time>.+)",and\(created_at\.eq\."\k<time>",id\.lt\.(?<lastId>.+)\)\)$/;
+  fetchMock.mockReset();
+  fetchMock.mockImplementation((url) => {
+    const { searchParams } = new URL(String(url));
+    expect(searchParams.get("user_id")).toBe(`eq.${USER_ID}`);
+    expect(searchParams.get("order")).toBe("created_at.desc,id.desc");
+    const last = NEXT_PAGE.exec(searchParams.get("or") ?? "")?.groups;
+    const start = last
+      ? stored.findIndex(
+          ({ created_at, id }) =>
+            created_at < last.time ||
+            (created_at === last.time && id < last.lastId)
+        )
+      : 0;
+    return Promise.resolve(
+      Response.json(stored.slice(start, start + PAGE_SIZE))
+    );
+  });
+
+  const rows = await ingredientService.getAll(USER_ID);
+
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(rows.map(({ id }) => id)).toEqual(stored.map(({ id }) => id));
+});
