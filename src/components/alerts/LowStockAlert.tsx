@@ -11,12 +11,15 @@ interface LowStockAlertProps {
   className?: string;
   ingredients: Ingredient[];
   onViewPantry?: () => void;
+  /** How many there are, if `ingredients` holds only the first few. */
+  total?: number;
 }
 
 function LowStockAlertRaw({
   ingredients,
   onViewPantry,
   className,
+  total = ingredients.length,
 }: LowStockAlertProps) {
   const { settings } = useSettings();
   const defaultThreshold = settings?.inventory_threshold ?? 1;
@@ -47,30 +50,32 @@ function LowStockAlertRaw({
                 className="border-orange-300 bg-orange-100 text-orange-800"
                 variant="outline"
               >
-                {ingredients.length} item
-                {ingredients.length === 1 ? "" : "s"}
+                {total} item{total === 1 ? "" : "s"}
               </Badge>
             </div>
 
-            <div className="space-y-2">
-              {outOfStock.length > 0 && (
-                <div className="flex items-center space-x-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-                  <span className="font-medium text-red-800 text-sm">
-                    {outOfStock.length} out of stock
-                  </span>
-                </div>
-              )}
+            {/* Only known if all of them are here */}
+            {total === ingredients.length && (
+              <div className="space-y-2">
+                {outOfStock.length > 0 && (
+                  <div className="flex items-center space-x-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                    <span className="font-medium text-red-800 text-sm">
+                      {outOfStock.length} out of stock
+                    </span>
+                  </div>
+                )}
 
-              {lowStock.length > 0 && (
-                <div className="flex items-center space-x-2">
-                  <Package className="h-4 w-4 shrink-0 text-orange-600" />
-                  <span className="text-orange-800 text-sm">
-                    {lowStock.length} running low
-                  </span>
-                </div>
-              )}
-            </div>
+                {lowStock.length > 0 && (
+                  <div className="flex items-center space-x-2">
+                    <Package className="h-4 w-4 shrink-0 text-orange-600" />
+                    <span className="text-orange-800 text-sm">
+                      {lowStock.length} running low
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Show first few items */}
             <div className="mt-3 space-y-1">
@@ -98,9 +103,9 @@ function LowStockAlertRaw({
                 </div>
               ))}
 
-              {ingredients.length > 3 && (
+              {total > 3 && (
                 <div className="text-orange-700 text-xs italic">
-                  ...and {ingredients.length - 3} more
+                  ...and {total - 3} more
                 </div>
               )}
             </div>

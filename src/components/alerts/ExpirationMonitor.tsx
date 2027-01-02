@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 interface ExpirationMonitorProps {
   className?: string;
   ingredients: Ingredient[];
+  /** How many there are, if `ingredients` holds only the first few. */
+  total?: number;
 }
 
 interface ExpirationGroup {
@@ -31,6 +33,7 @@ const hasExpirationDate = (
 function ExpirationMonitorRaw({
   ingredients,
   className,
+  total = ingredients.length,
 }: ExpirationMonitorProps) {
   const { settings } = useSettings();
   const criticalDays = settings?.expiration_threshold_days ?? 3;
@@ -88,8 +91,13 @@ function ExpirationMonitorRaw({
     return `Expires in ${days} days`;
   };
 
-  const totalExpiringItems =
+  const shownExpiringItems =
     groups.expired.length + groups.critical.length + groups.warning.length;
+  const notShown = total - ingredients.length;
+  const totalExpiringItems = shownExpiringItems + notShown;
+  // The size of a group is only known if all of its items are here.
+  const countLabel = (group: Ingredient[]) =>
+    notShown > 0 ? "" : ` (${group.length})`;
 
   if (totalExpiringItems === 0) {
     return (
@@ -126,7 +134,7 @@ function ExpirationMonitorRaw({
           <div>
             <h4 className="mb-2 flex items-center font-medium text-red-900 text-sm">
               <AlertTriangle className="mr-1 h-4 w-4" />
-              Expired ({groups.expired.length})
+              Expired{countLabel(groups.expired)}
             </h4>
             <div className="space-y-2">
               {groups.expired.map((item) => (
@@ -158,7 +166,7 @@ function ExpirationMonitorRaw({
           <div>
             <h4 className="mb-2 flex items-center font-medium text-red-800 text-sm">
               <Clock className="mr-1 h-4 w-4" />
-              Critical ({groups.critical.length})
+              Critical{countLabel(groups.critical)}
             </h4>
             <div className="space-y-2">
               {groups.critical.map((item) => (
@@ -190,7 +198,7 @@ function ExpirationMonitorRaw({
           <div>
             <h4 className="mb-2 flex items-center font-medium text-orange-800 text-sm">
               <AlertTriangle className="mr-1 h-4 w-4" />
-              Warning ({groups.warning.length})
+              Warning{countLabel(groups.warning)}
             </h4>
             <div className="space-y-2">
               {groups.warning.map((item) => (
@@ -222,7 +230,7 @@ function ExpirationMonitorRaw({
           <details className="group">
             <summary className="flex cursor-pointer items-center font-medium text-blue-800 text-sm">
               <Calendar className="mr-1 h-4 w-4" />
-              Upcoming ({groups.upcoming.length})
+              Upcoming{countLabel(groups.upcoming)}
               <span className="ml-auto text-blue-600 text-xs group-open:hidden">
                 Click to expand
               </span>
@@ -252,6 +260,11 @@ function ExpirationMonitorRaw({
               ))}
             </div>
           </details>
+        )}
+        {notShown > 0 && (
+          <p className="text-muted-foreground text-xs italic">
+            ...and {notShown} more
+          </p>
         )}
       </CardContent>
     </Card>

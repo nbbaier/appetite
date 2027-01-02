@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { PageBar } from "../components/layout/PageBar";
 import { RecipeDetailModal } from "../components/recipes/RecipeDetailModal";
 import { RecipeFilters } from "../components/recipes/RecipeFilters";
 import { RecipeFormModal } from "../components/recipes/RecipeFormModal";
@@ -631,18 +632,11 @@ function RecipeContent() {
   return (
     <>
       <div className="space-y-4 sm:space-y-6">
-        {/* Stays in view, as wide as the page. Notifications open below it. */}
-        <div
-          className="sticky top-0 z-sticky -mx-4 -mt-2 mb-0 flex h-14 items-center justify-between gap-3 bg-background px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
-          data-page-bar
-        >
-          <h1 className="truncate font-bold text-gray-900 text-xl sm:text-2xl lg:text-3xl">
-            Recipe Discovery
-          </h1>
+        <PageBar title="Recipe Discovery">
           <Button onClick={() => setRecipeForm({})} variant="default">
             <Plus className="mr-1 h-4 w-4" /> Add Recipe
           </Button>
-        </div>
+        </PageBar>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-gray-600 text-sm sm:text-base">
             Find delicious recipes to cook

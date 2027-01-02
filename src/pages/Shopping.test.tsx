@@ -249,3 +249,20 @@ it("stays open while a recipe is added, and after that failed", async () => {
   pressEscape();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("keeps Add Item in view and brings the form to the user", async () => {
+  render(<Shopping />);
+  await screen.findByText("Milk");
+  const button = screen.getAllByRole("button", { name: "Add Item" })[0];
+  expect(button.closest("[data-page-bar]")?.className).toContain(
+    "sticky top-0"
+  );
+  fireEvent.click(button);
+  const nameInput = screen.getByLabelText("Item Name");
+  expect(document.activeElement).toBe(nameInput);
+
+  // Again, when the form is open but scrolled out of view
+  nameInput.blur();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(nameInput);
+});

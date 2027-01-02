@@ -4,6 +4,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
+import { PageBar } from "../components/layout/PageBar";
 import { AddEditItemForm } from "../components/shopping/AddEditItemForm";
 import { AddFromRecipeModal } from "../components/shopping/AddFromRecipeModal";
 import { CreateListForm } from "../components/shopping/CreateListForm";
@@ -29,6 +30,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { usePantry } from "../contexts/PantryContext";
 import { useRecipePicker } from "../hooks/useRecipePicker";
+import { useRevealForm } from "../hooks/useRevealForm";
 import { useTableChanges } from "../hooks/useTableChanges";
 
 import {
@@ -91,6 +93,7 @@ export function Shopping() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [showAddForm, setShowAddForm] = useState(false);
+  const { formRef, revealForm } = useRevealForm();
   const [showListForm, setShowListForm] = useState(false);
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [addingFromRecipe, setAddingFromRecipe] = useState(false);
@@ -424,6 +427,14 @@ export function Shopping() {
     }
   };
 
+  const openAddForm = () => {
+    if (editingItem) {
+      resetItemForm();
+    }
+    setShowAddForm(true);
+    revealForm();
+  };
+
   const resetListForm = () => {
     setListFormData({ name: "", description: "" });
     setShowListForm(false);
@@ -451,6 +462,7 @@ export function Shopping() {
       notes: item.notes || "",
     });
     setShowAddForm(true);
+    revealForm();
   };
 
   const handleSelectList = useCallback((list: ShoppingList) => {
@@ -540,33 +552,18 @@ export function Shopping() {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-center sm:text-left">
-          <h1 className="text-balance font-bold text-secondary-900 text-xl sm:text-2xl">
-            Shopping Lists
-          </h1>
-          <p className="text-pretty text-secondary-600 text-sm sm:text-base">
-            Plan your grocery trips and track purchases
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button
-            className="flex items-center justify-center space-x-2 text-sm sm:text-base"
-            onClick={() => setShowListForm(true)}
-            variant="outline"
-          >
-            <ListPlus className="size-4" />
-            <span>New List</span>
-          </Button>
-          <Button
-            className="flex items-center justify-center space-x-2 text-sm sm:text-base"
-            disabled={!selectedList}
-            onClick={() => setShowAddForm(true)}
-          >
-            <Plus className="size-4" />
-            <span>Add Item</span>
-          </Button>
-        </div>
+      <PageBar title="Shopping Lists">
+        <Button disabled={!selectedList} onClick={openAddForm}>
+          <Plus className="mr-1 size-4" /> Add Item
+        </Button>
+      </PageBar>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-pretty text-secondary-600 text-sm sm:text-base">
+          Plan your grocery trips and track purchases
+        </p>
+        <Button onClick={() => setShowListForm(true)} variant="outline">
+          <ListPlus className="mr-1 size-4" /> New List
+        </Button>
       </div>
 
       {/* Shopping Lists Tabs */}
@@ -592,7 +589,7 @@ export function Shopping() {
         <>
           <ListHeaderWithStats
             onAddFromRecipe={openRecipeModal}
-            onAddItem={() => setShowAddForm(true)}
+            onAddItem={openAddForm}
             purchasedCount={purchasedCount}
             selectedList={selectedList}
             totalCount={totalCount}
@@ -610,6 +607,7 @@ export function Shopping() {
 
           {/* Add/Edit Item Form */}
           <AddEditItemForm
+            cardRef={formRef}
             categories={CATEGORIES}
             editingItem={editingItem}
             formData={itemFormData}
@@ -635,7 +633,7 @@ export function Shopping() {
                   <>
                     <Button
                       className="text-sm sm:text-base"
-                      onClick={() => setShowAddForm(true)}
+                      onClick={openAddForm}
                     >
                       Add Item
                     </Button>

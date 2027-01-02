@@ -64,6 +64,22 @@ describe("ExpirationMonitor", () => {
     expect(screen.getByText("Warning (1)")).toBeInTheDocument();
   });
 
+  it("counts the items that are not in the short list", () => {
+    render(
+      <ExpirationMonitor
+        ingredients={[
+          makeIngredient("1", "Milk", dateFromToday(1)),
+          makeIngredient("2", "Eggs", dateFromToday(5)),
+        ]}
+        total={12}
+      />
+    );
+
+    expect(screen.getByText("12 items")).toBeInTheDocument();
+    expect(screen.getByText("...and 10 more")).toBeInTheDocument();
+    expect(screen.getByText("Critical")).toBeInTheDocument();
+  });
+
   it("shows an all-clear message when no items expire soon", () => {
     render(
       <ExpirationMonitor

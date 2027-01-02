@@ -173,6 +173,7 @@ export function Dashboard() {
         <LowStockAlert
           ingredients={lowStockItems}
           onViewPantry={() => (window.location.href = "/pantry")}
+          total={stats.lowStockItems}
         />
       )}
 
@@ -248,7 +249,11 @@ export function Dashboard() {
 
       {/* Enhanced Expiration Monitor */}
       {expiringSoonItems.length > 0 && (
-        <ExpirationMonitor className="mb-6" ingredients={expiringSoonItems} />
+        <ExpirationMonitor
+          className="mb-6"
+          ingredients={expiringSoonItems}
+          total={stats.expiringSoon}
+        />
       )}
 
       {/* Quick Stats */}
